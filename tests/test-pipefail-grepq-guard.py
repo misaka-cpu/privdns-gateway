@@ -182,7 +182,7 @@ REVIEWED = {
     ("deploy/bot/pdg.sh", "ss -ltn 2>/dev/null"): "同 ss -lun",
     ("deploy/bot/pdg.sh", "nft list tables 2>/dev/null"): "只列表名, 一次写完(8 张表 0/300)",
     ("deploy/bot/pdg.sh", "awk '{print $2}'"): "几行候选地址; awk 攒齐再写(100 行 0/300)",
-    ("deploy/bot/pdg.sh", "/usr/local/bin/caddy version 2>/dev/null"): "只出一行",
+    ("lib/pdg/lan.sh", "/usr/local/bin/caddy version 2>/dev/null"): "只出一行",   # 内网面板段(建议 4 第二段)拆出 pdg.sh 后在这里
     ("install.sh", "git config --system --get-all safe.directory 2>/dev/null"): "git 攒齐再写(51 条 4.7KB 0/300)",
     ("lib/detect-internal-range.sh", "timeout 3 tcpdump -ni any -c 1 2>/dev/null"): "-c 1: 只抓一个包、只出一行",
     ("uninstall.sh", '"$_UN_NFT" list tables 2>/dev/null'): "只列表名, 一次写完(8 张表 0/300)",

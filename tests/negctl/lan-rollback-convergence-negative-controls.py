@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """负控: LAN 回滚收敛这一套判据有没有牙。
 
-被盯的东西在两处 —— pdg.sh 的 `_lan_render` / `_lan_rollback_converge` / 三处 apply 调用点,
+被盯的东西在两处 —— pdg.sh(内网面板那一段已拆到 lib/pdg/lan.sh)的 `_lan_render` / `_lan_rollback_converge` / 三处 apply 调用点,
 以及 checks.py 的门四。这一支回答的是另一个问题: **如果它们退化了, 我们会不会知道?**
 
 做法是逐格把**生产代码**改坏(只改工作副本, 正式树一个字节不动), 再跑那两支聚焦测试,
@@ -38,7 +38,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import tmpguard          # noqa: E402 - 一次性临时目录: 建了就登记, 退出即清
 
 ROOT = Path(__file__).resolve().parents[2]
-TOUCHED = [ROOT / "deploy/bot/pdg.sh", ROOT / "deploy/bot/checks.py"]
+TOUCHED = [ROOT / "deploy/bot/pdg.sh", ROOT / "lib/pdg/lan.sh", ROOT / "deploy/bot/checks.py"]
 
 PASS, FAIL = [0], [0]
 
@@ -91,6 +91,7 @@ def run_suites(wd):
 
 # 每格 = (标签, 文件, [(锚点, 替换, 预期命中数), …], 期望转红的关键词)
 PDG = "deploy/bot/pdg.sh"
+LAN = "lib/pdg/lan.sh"   # pdg.sh 拆出去的内网面板段(建议 4); 锚点落在段里的改坏器打在这里
 CHK = "deploy/bot/checks.py"
 
 CONV_CALL = """  if ! _lan_rollback_converge; then
@@ -111,22 +112,22 @@ WARN_UNREADABLE = """        return ("warn", name, "读不到受管反代配置 
 
 MUTATIONS = [
     ("① 摘掉 cmd_rollback 里的收敛调用", PDG, [(CONV_CALL, "", 1)], "D1"),
-    ("② 收敛函数空转(什么都不做就说成功)", PDG,
+    ("② 收敛函数空转(什么都不做就说成功)", LAN,
      [(CONV_BODY_ANCHOR, "_lan_rollback_converge(){\n  return 0\n  local intent active=0", 1)], "C"),
-    ("③ _lan_render 落盘失败洗成 return 0", PDG,
+    ("③ _lan_render 落盘失败洗成 return 0", LAN,
      [('    rm -rf "$stg"; return 1\n  fi\n  rm -rf "$stg"\n  return 0',
        '    rm -rf "$stg"; return 0\n  fi\n  rm -rf "$stg"\n  return 0', 1)], "A"),
-    ("④ 摘掉失败时的前像退回", PDG,
+    ("④ 摘掉失败时的前像退回", LAN,
      [(RENDER_FAIL, '    c_y "❌ 派生产物落盘失败 → 整笔退回本次调用前的状态。"', 1)], "半套状态"),
-    ("⑤ 恢复 `_lan_apply_proxy \"$_lan_d0\" || true`", PDG,
+    ("⑤ 恢复 `_lan_apply_proxy \"$_lan_d0\" || true`", LAN,
      [(APPLY_SYNC, '  _lan_apply_proxy "$_lan_d0" || true\n  c_g "✅ 反代配置、出站白名单、DNS 劫持集与分流已同步。"', 1)], "B"),
-    ("⑥ 摘掉停用方向的收敛分支", PDG,
+    ("⑥ 摘掉停用方向的收敛分支", LAN,
      [(DISABLED_BRANCH, '  if false; then\n    if ! _lan_disable >/dev/null; then', 1)], "C3"),
     ("⑦ 门四只报缺少、不报多出", CHK,
      [(EXTRA_DIR, '    if False:\n        parts.append("反代仍在服务面板表里没有的 %s', 1)], "③"),
     ("⑧ 门四把读不到判成 fail(把没跑成说成不一致)", CHK,
      [(WARN_UNREADABLE, '        return ("fail", name, "读不到受管反代配置 %s(%s)" % (LAN_CADDYFILE, e.__class__.__name__))', 1)], "⑧"),
-    ("⑨ 只加一行无关注释(反向对照)", PDG,
+    ("⑨ 只加一行无关注释(反向对照)", LAN,
      [("_lan_rollback_converge(){", "# (负控的空转对照, 不改变任何行为)\n_lan_rollback_converge(){", 1)], None),
 ]
 
@@ -138,7 +139,7 @@ try:
     for sub in ("tests", "deploy", "lib"):
         shutil.copytree(ROOT / sub, Path(wd) / sub, dirs_exist_ok=True,
                         symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
-    pristine = {rel: (Path(wd) / rel).read_text(encoding="utf-8") for rel in (PDG, CHK)}
+    pristine = {rel: (Path(wd) / rel).read_text(encoding="utf-8") for rel in (PDG, LAN, CHK)}
 
     # ── 基线: 未改坏的同一份副本必须全绿 ────────────────────────────────────
     base_fails, base_out = run_suites(wd)

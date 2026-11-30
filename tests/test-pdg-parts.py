@@ -67,6 +67,10 @@ _pdg_part_missing(){
 STEPS = {
     "adblock": {"extra": ADBLOCK_LOADER,
                 "allow": {"deploy/bot/pdg.sh", "lib/pdg/adblock.sh", "lib/modules.sh"}},
+    # 第二段(内网面板 lan): 入口不新增代码, 只把「内网面板(方案 B)」那一整段换成载入块。卸载的提前分派在上一个提交里
+    # 已经挪到这一段前面(那一笔只挪不改, 所以这一步拿它当上一版)。_nft_apply_main / _lan_nft_reapply 留在入口。
+    "lan": {"extra": "",
+            "allow": {"deploy/bot/pdg.sh", "lib/pdg/lan.sh", "lib/modules.sh"}},
 }
 
 PASS = [0]
