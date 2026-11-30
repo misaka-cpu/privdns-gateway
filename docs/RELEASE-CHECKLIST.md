@@ -94,7 +94,8 @@ PDG_BOT_TOKEN=<登记的测试 bot token, 可留空> PDG_ALLOWED=<登记的客�
 - [ ] (27)服务全 active: `systemctl is-active mosdns mihomo pdg-bot pdg-probe81`(iOS 追加 `pdg-mitm`); `pdg-probe81` 两个平台都 active;
       Android 上 `pdg-mitm` 不存在(`systemctl is-enabled` 报 not-found), 7894 不监听; sing-box 二进制 / 服务都不存在。【pdg-bot 的前提: bot 凭据】
 - [ ] (32)平台专属模块只在对应平台: iOS `ls /opt/pdg-bot/{mitm_ca,mitm_server,mitm_wloc}.py` 齐; Android 这三个 + 描述文件模板都不存在; `sb2mihomo.py` 与 `probe81.py` 两平台都在。
-- [ ] (34)平台门控: iOS doctor 有「MITM 插件」「MITM结构」「平台=ios」无「GMS 推送」; Android 反之(有 GMS、无 MITM); probe81 两平台都有。
+- [ ] (34)平台门控: iOS doctor 有「WLOC 服务」「WLOC DNS 接管」「平台=ios」无「GMS 推送」; Android 反之(有 GMS、无这两项 WLOC); probe81 两平台都有。
+      (这两项 4de01d8 起改了名, 以前叫「MITM 插件」「MITM结构」; 按新名判。)
 - [ ] (36)平台隔离(硬门控): Android bot「📱 客户端」无「iOS 描述文件」按钮; 点旧消息里的 iOS/WLOC 按钮被拒; `sudo pdg ios` 友好拒绝(不装 qrencode、不开 8443); iOS 有描述文件/WLOC。【前提: bot 凭据与客户端】
 - [ ] (37)描述文件取件通道: `sudo pdg ios` 与 `sudo pdg ios previous` 都打出二维码, 其间 8443 有监听与临时放行; 回车收尾后两者都没有。
 - [ ] (38)iOS 无 GMS 残留: `grep -c in-gms /etc/sing-box/config.json` = 0; `nft list ruleset | grep 5228` 无。
@@ -113,7 +114,7 @@ PDG_BOT_TOKEN=<登记的测试 bot token, 可留空> PDG_ALLOWED=<登记的客�
 
 ### 桥接 ④ WLOC(仅 iOS 装机; 那份清单第 66–71 行)
 - [ ] (68)bot「🍏 位置改写」: 加地点(点按钮和直接发「名称 纬度,经度」两种都试)、切换、开启。【前提: bot 凭据与客户端】
-- [ ] (69)`systemctl is-active pdg-mitm` = active; `pdg doctor` 有「🟢 MITM 插件」。
+- [ ] (69)`systemctl is-active pdg-mitm` = active; `pdg doctor` 有「🟢 WLOC 服务」(旧名「MITM 插件」)。
 - [ ] (70)`/etc/mihomo/config.yaml` 有 `MITM-OUT` + `DOMAIN-SUFFIX,gs-loc*` 规则; `mitm_hijack.txt` 有 gs-loc 两域名。
 - [ ] (71)(有真 iPhone 时)内网卡 + 控制中心关 WiFi + 定位服务关开 → 定位改到设定城市。【前提: 真 iPhone】
 
@@ -155,7 +156,7 @@ bash uninstall.sh --purge
       **`mitm_server.py` / `mitm_wloc.py` 两个平台都不该在**(已退役);
       **Android 这三个 + 描述文件模板都不应存在**。`sb2mihomo.py` 与 **`probe81.py`** 两平台都在。
 - [ ] 平台门控对: **iOS** doctor 有「平台=ios」无「GMS 推送」; **Android** 反之。
-      doctor 里**不该再有**「MITM 插件」「MITM结构」两项(已随 WLOC 退役移除)。
+      doctor 里**不该再有**「WLOC 服务」「WLOC DNS 接管」两项(旧名「MITM 插件」「MITM结构」; 已随 WLOC 退役移除)。
       probe81 不在门控范围内 —— 两平台都有。
 - [ ] **平台隔离(硬门控)**: **Android** bot「📱 客户端」无「iOS 描述文件」按钮; 点旧消息里的 iOS 按钮被拒;
       `sudo pdg ios` 友好拒绝(不装 qrencode、不开 8443)。**iOS** 有描述文件。【bot 部分的前提: bot 凭据与客户端】
