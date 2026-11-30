@@ -628,8 +628,15 @@ if (( B_DONE == 0 )); then
   bad "B-现场-场景未执行: 两跳升级没走完, 升级后的现场判据本轮不产出(不拿回滚残留冒充升级成功)"
 else
   echo; echo "── 升级后的现场 ──"
-  [[ "$(git -C "$REPO" describe --tags 2>/dev/null)" == "$NEW_TAG" ]] \
-    && ok "B: 受管仓库切到了 $NEW_TAG" || bad "B: 仓库停在 $(git -C "$REPO" describe --tags 2>/dev/null)"
+  # 核实际 HEAD 与预先固定的 CAND_SHA, describe 只作说明(同 A 段): main 正是最新发布 tag 的提交时,
+  # HEAD 上同时有正式的附注 tag 与本测试打的轻量 $NEW_TAG, describe 优先挑附注 tag ——
+  # 会把"切到了 $NEW_TAG"读成"停在 vX"(11-08 v1.12.2 那次就是这么红的)。
+  _b_head="$(git -C "$REPO" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null)"
+  _b_tags="$(git -C "$REPO" tag --points-at HEAD 2>/dev/null)"
+  _b_desc="$(git -C "$REPO" describe --tags 2>/dev/null)"
+  [[ -n "$_b_head" && "$_b_head" == "$CAND_SHA" ]] && grep -qxF -- "$NEW_TAG" <<<"$_b_tags" \
+    && ok "B: 受管仓库切到了 $NEW_TAG(实际 HEAD = $CAND_SHA; 说明: describe=$_b_desc)" \
+    || bad "B: 仓库停在 HEAD=${_b_head:-无}, 不是 $NEW_TAG 所在的 $CAND_SHA(指向 HEAD 的 tag: ${_b_tags//$'\n'/ }; 说明: describe=$_b_desc)"
 
   # 本版新增/改动的模块必须就位 —— 缺了说明 migrate_deploy_botfiles 没自愈到
   # shellcheck source=lib/modules.sh
