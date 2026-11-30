@@ -2,6 +2,49 @@
 
 本项目按语义化 `v1.x` tag 正式发布;以下按版本/日期记录主要变化,完整提交见 git 历史。
 
+## 2026-11-30 — v1.14.2(pdg.sh 拆出第二段: 内网面板那一段搬进 `lib/pdg/lan.sh`)
+
+**`pdg.sh` 按段拆分的第二段: 内网面板(方案 B)。** 那 1213 行原样搬进 `lib/pdg/lan.sh`, 装成 `/opt/pdg-bot/pdg-lan.sh`, 入口在原来的位置载入它,
+入口本身少了 1209 行(10870 → 9661)。命令、Bot 菜单与内网面板的行为都没变。机制与 v1.14.0 拆出去的去广告那一段相同, 这一版只是多一段。
+
+### 怎么升到这一版
+- 已在 v1.14.x: 普通 `pdg update`。升级时先装运行模块(包括新的 `pdg-lan.sh`)、再装入口, 新入口第一次运行时两段都已在盘上。
+  内核钉值没变(mihomo v1.19.34), 不换内核; 安装清单多一项(iOS 48 → 49、Android 44 → 45), doctor「安装清单」的程序文件数各 +1(iOS 41 → 42、Android 37 → 38),
+  升完 `sudo pdg manifest verify` 应是「结论: 一致」。
+- 更早的版本: 升到本版的路径与 v1.14.0 的条目相同。
+- 用分支部署 SOP(`docs/BRANCH-BUNDLE-DEPLOYMENT.md`)的: 第 5 步按 `lib/pdg/*.sh` 装段, 新的 `lan.sh` 也在里面, 写法不用改。
+
+### 变化
+- 内网面板那一段(36 个函数、`LAN_*` 13 个常量与 `ACME_HOME`)从入口原样搬进 `lib/pdg/lan.sh`; 主防火墙重载 `_nft_apply_main`、它的回滚记账 `_lan_nft_reapply`
+  与 `cmd_lan` 留在入口(前者回滚、换核、迁移十几处在调; `cmd_lan` 与别的 `cmd_*` 在一起)。
+- 载入顺序与拆分前一样: lan 段在入口里的位置在 adblock 段之前, 所以先载入。两段都缺时提示报的是「lan」。
+  缺 lan 段时的修补命令: `sudo install -m644 /opt/privdns-gateway/lib/pdg/lan.sh /opt/pdg-bot/pdg-lan.sh`。
+- `pdg uninstall`(及 `pdg rm`)的提前分派挪到 lan 段之前: v1.14.1 加的那一行原来排在这一段后面, 不挪的话缺 lan 段时卸载又会走不到。
+- 运行模块表(`lib/modules.sh`)多一行 `lib/pdg/lan.sh pdg-lan.sh 644`; 安装、卸载、安装清单都按 `lib/pdg/` 前缀认段, 不用另改。
+  非 purge 卸载那一行「保留: /opt/pdg-bot 下 … —— pdg 命令拆出去的段」现在列出两段(pdg-adblock.sh 与 pdg-lan.sh; 先后看目录顺序; 源码推断, 预验没跑非 purge 卸载)。
+- `docs/TROUBLESHOOTING-PLAYBOOK.md`: 缺段那一条点明现在有两段。
+
+### 发版清单
+- `docs/RELEASE-CHECKLIST.md` 的 (34)、(69) 与退役版「平台门控对」改用 doctor 现在的项名「WLOC 服务」「WLOC DNS 接管」(旧名「MITM 插件」「MITM结构」4de01d8 起就不会出现,
+  退役版那一句因此是一条永远不会失败的检查)。
+
+### 已知限制与验证边界
+- 本版发布提交自己的标准 CI 与验收结果登记在包外发布记录里, 不写进本条目; 官方取件验证与正式机升级到本文定稿时未取得, 以本版的 Release 为准。
+- 隔离预验(拆分提交上, 一台测试机、只 iOS、本地模型取件源)走过六轮: 全新安装; 缺 lan 段时 `pdg status` / `pdg lan status` 拒绝运行、按提示修补后回到一致;
+  缺 lan 段时 `pdg uninstall --purge` 照常卸完; v1.14.1 普通 `pdg update` 上来(lan 段先于入口落盘, 由采样器直接观测)再升一次; 本版自己回滚失败的升级(入口与两段一起还原);
+  v1.14.1 回滚失败的升级(撤掉它没有的 lan 段)之后 `--to` 升到本版。发布提交比拆分提交多三笔(只动文档与测试)与本条目。
+- 内网面板真用起来(反代、出站白名单、证书续期、DNS 劫持)没有在配着面板的机器上跑过: 预验的测试机没配面板, 只跑了只读的 `pdg lan status / list / check`
+  与回滚里「停用、无需补回」那一支。配着面板时回滚的收敛只有本机测试覆盖。Android 只在本机的 e2e 里测过。
+- v1.14.0 条目里的已知限制不变, 现在对两段都成立(例如缺段时救援页里会调用 pdg 的那几项照样跑不起来)。
+
+### 测试 / CI
+- `test-pdg-parts.py` 登记 lan 段: 引入它的那一笔相对父提交只搬不改, 只许改 `deploy/bot/pdg.sh`、`lib/pdg/lan.sh`、`lib/modules.sh`。
+- 模块计数跟着改: `test-install-txn.py`、`test-invariants.py`、`update_invariants.py`、`test-update-faults.sh`。
+- `lan-rollback-convergence` 负控: 锚点在段里的几格改打 `lib/pdg/lan.sh`。`test-pipefail-grepq-guard.py` 的登记表把那一条记到 `lib/pdg/lan.sh` 名下。
+- `test-restore-tar-safety.py`: 恢复备份的总量天花板判据把可用空间钉死、按等号验(原来两次采样之间盘上掉一个块会偶发假红); 新负控
+  `tests/negctl/restore-total-ceiling-negative-controls.py` 证明它更紧(5 种拆防线的改法都转红)。
+- `e2e-upgrade-from-release.sh` 场景 B: 按实际提交判「切到了新 tag」, 不再靠 `git describe`(main 正是发布提交时 describe 会挑正式的附注 tag, 假红)。
+
 ## 2026-11-28 — v1.14.1(非 purge 卸载之后, `pdg uninstall --purge` 与覆盖重装又能用了)
 
 **v1.14.0 的非 purge 卸载会删掉 pdg 拆出去的段, 留下的 pdg 从此什么命令都跑不起来; 本版让段跟入口一起留下, 并让卸载不再依赖段。**
