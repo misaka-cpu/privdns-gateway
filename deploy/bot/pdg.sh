@@ -8879,6 +8879,13 @@ _ssh_revert_arm(){              # 起自动回退定时器
 _ssh_revert_disarm(){ systemctl stop "$_SSH_REVERT_UNIT.timer" >/dev/null 2>&1 || true
                       systemctl reset-failed "$_SSH_REVERT_UNIT" >/dev/null 2>&1 || true; }
 
+# 卸载在载入段之前分派。cmd_uninstall 只是转给受管仓库里的 uninstall.sh, 用不到段里的任何东西;
+# 而段一缺(手工删了、磁盘清理, 或 v1.14.0 的非 purge 卸载删了它), 下面载入段那一步就让 pdg 整个停下 ——
+# 缺段提示里说 update、rollback、覆盖重装都跑不起来, 卸载得是那条始终能走的路。只提前这一条:
+# 其它命令照旧在文件末尾的 case 里、段载入之后分派(那里的 uninstall|rm 留着, 用法与测试都认它)。
+# tests/test-cli-dispatch.py 抽这一行跑参数与退出码; tests/test-pdg-part-loader.sh 核它在第一个段之前、缺段时真能走到。
+case "${1:-}" in uninstall|rm) shift || true; cmd_uninstall "$@"; exit $?;; esac
+
 # ══ 内网面板(方案 B) ═════════════════════════════════════════════════════════
 # 手机零 App 访问家里的内网面板: 手机 →(SIM)→ 网关 → tailnet → 家里的设备。
 # 设计与三道门见 docs/design-lan-panels.md。这里是面板表的增删查与门一的判定入口;
@@ -10163,13 +10170,6 @@ _lan_nft_reapply(){
   c_y "   跑 sudo systemctl restart pdg-lan 补上。"
   return 0
 }
-
-# 卸载在载入段之前分派。cmd_uninstall 只是转给受管仓库里的 uninstall.sh, 用不到段里的任何东西;
-# 而段一缺(手工删了、磁盘清理, 或 v1.14.0 的非 purge 卸载删了它), 下面载入段那一步就让 pdg 整个停下 ——
-# 缺段提示里说 update、rollback、覆盖重装都跑不起来, 卸载得是那条始终能走的路。只提前这一条:
-# 其它命令照旧在文件末尾的 case 里、段载入之后分派(那里的 uninstall|rm 留着, 用法与测试都认它)。
-# tests/test-cli-dispatch.py 抽这一行跑参数与退出码; tests/test-pdg-part-loader.sh 核它在第一个段之前、缺段时真能走到。
-case "${1:-}" in uninstall|rm) shift || true; cmd_uninstall "$@"; exit $?;; esac
 
 # @pdg-part adblock
 _pdg_part_f="$(_pdg_part adblock)" || exit 1
