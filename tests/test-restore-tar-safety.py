@@ -12,6 +12,8 @@
 本测试直接打被测函数 _safe_extract: 造出各类恶意成员, 断言**解压根之外一个字节都没被写**,
 且合法备份仍能正常解出。
 """
+import collections
+import contextlib
 import io
 import json
 import os
@@ -343,17 +345,34 @@ def _reload_bot(**env):
                 os.environ[k] = v
 
 
-def _free_bytes(path):
-    """path 所在文件系统的可用字节(路径不存在就往上找)。测试自备一份, 不用被测代码的。"""
-    p = os.path.abspath(path or "/")
-    while True:
-        try:
-            return shutil.disk_usage(p).free
-        except OSError:
-            up = os.path.dirname(p)
-            if up == p:
-                return 0
-            p = up
+_DiskUsage = collections.namedtuple("usage", "total used free")
+
+
+@contextlib.contextmanager
+def _pinned_free(nbytes):
+    """把"盘上还剩多少"钉死, 顺带记下被测代码问的是哪个路径。
+
+    天花板 = max(64MB, 可用空间/2), 而可用空间随时在变。若被测代码在 reload_limits() 里
+    采一次、测试过一会儿自己再采一次, 两次采样之间掉一个 4KiB 块就够让"上限 > 天花板"假红
+    —— 实测见过差 2048 字节, 正好是半个块(两边同一个公式, 半个块的差就是这么来的)。同机
+    另一轮用例在跑就够触发, 与被测代码对不对无关。
+
+    钉死之后两边从同一个读数出发, 于是天花板能**按等号**验: 比原来的单边不等式更紧, 不是
+    更松。这也不是给生产代码开测试后门 —— 打的是 stdlib 的 shutil.disk_usage, 跟下面
+    "读不到磁盘信息"那一格用的是同一招, 生产代码一行没为测试改过。
+    """
+    real = shutil.disk_usage
+    sampled = []
+
+    def stub(path):
+        sampled.append(os.path.abspath(path))
+        return _DiskUsage(nbytes * 4, nbytes * 3, nbytes)
+
+    shutil.disk_usage = stub
+    try:
+        yield sampled
+    finally:
+        shutil.disk_usage = real
 
 
 def limits_main():
@@ -391,15 +410,15 @@ def limits_main():
     ok("调高上限后, 原本被拒的大备份(600 个成员)可以正常恢复")
 
     # ── 3. 关不掉: 0 / 负数 / 天文数字都落回安全区间 ──
-    m = _reload_bot(PDG_RESTORE_MAX_MEMBERS=0, PDG_RESTORE_MAX_FILE_BYTES=-1,
-                    PDG_RESTORE_MAX_TOTAL_BYTES=10 ** 15)
+    with _pinned_free(8 * 1024 * 1024 * 1024):     # 盘上钉死 8GiB → 天花板恰好 4GiB
+        m = _reload_bot(PDG_RESTORE_MAX_MEMBERS=0, PDG_RESTORE_MAX_FILE_BYTES=-1,
+                        PDG_RESTORE_MAX_TOTAL_BYTES=10 ** 15)
     if m.RESTORE_MAX_MEMBERS < 16:
         bad(f"成员上限被调到了 {m.RESTORE_MAX_MEMBERS}(等于关掉防线)")
     if m.RESTORE_MAX_FILE_BYTES < 64 * 1024:
         bad(f"单文件上限被调到了 {m.RESTORE_MAX_FILE_BYTES}")
-    ceiling = max(64 * 1024 * 1024, _free_bytes(m.RS_DIR) // 2)
-    if m.RESTORE_MAX_TOTAL_BYTES > ceiling:
-        bad(f"总量上限被调到了 {m.RESTORE_MAX_TOTAL_BYTES}, 超过天花板 {ceiling}"
+    if m.RESTORE_MAX_TOTAL_BYTES != 4 * 1024 * 1024 * 1024:
+        bad(f"总量上限该被夹到 4GiB(8GiB 可用空间的一半), 实际 {m.RESTORE_MAX_TOTAL_BYTES}"
             "(等于关掉压缩炸弹防线)")
     ok("0 / 负数 / 天文数字一律夹回安全区间(限额可调但关不掉)")
 
@@ -423,12 +442,17 @@ def limits_main():
     # ── 3b. 天花板不是拍脑袋的常数, 而是"别把盘写满" ──
     # 固定 2GiB 意味着盘再大也调不上去(超大备份仍得改代码), 盘再小也能配到 2GiB(照样能
     # 把根分区写满)。上限应当跟着恢复目标所在文件系统的可用空间走。
-    m = _reload_bot(PDG_RESTORE_MAX_TOTAL_BYTES=10 ** 15)
-    free = _free_bytes(m.RS_DIR)       # 用测试自己的一份实现算, 不借被测代码的
-    if m.RESTORE_MAX_TOTAL_BYTES > free // 2:
-        bad(f"总量上限 {m.RESTORE_MAX_TOTAL_BYTES} 超过可用空间的一半({free // 2})")
-    if m.RESTORE_MAX_TOTAL_BYTES < 64 * 1024 * 1024:
-        bad(f"天花板把默认值都压下去了: {m.RESTORE_MAX_TOTAL_BYTES}")
+    # 拿两个差着两个数量级的"盘"来验: 一个拍死的常数能凑对其中一头, 凑不对另一头 —— 这正是
+    # "跟着盘走"和"拍了个数"的分界。期望值在测试里直接写死, 不跟被测代码共用公式。
+    for free, want in ((8 * 1024 * 1024 * 1024, 4 * 1024 * 1024 * 1024),   # 大盘: 取可用的一半
+                       (32 * 1024 * 1024, 64 * 1024 * 1024)):              # 小盘: 不低于默认 64MB
+        with _pinned_free(free) as sampled:
+            m = _reload_bot(PDG_RESTORE_MAX_TOTAL_BYTES=10 ** 15)
+        if m.RESTORE_MAX_TOTAL_BYTES != want:
+            bad(f"盘上可用 {free} 时天花板该是 {want}, 实际 {m.RESTORE_MAX_TOTAL_BYTES}")
+        # 还得问对文件系统: 拿根分区的余量去限 rs 目录的写入量, 盘小的那个照样能被写满
+        if sampled and sampled[0] != m.RS_DIR:
+            bad(f"天花板问错了文件系统: 采样的是 {sampled[0]}, 恢复目标在 {m.RS_DIR}")
     ok("总量上限的天花板跟着可用磁盘走(盘大能调高, 盘小不至于被写满)")
 
     # 磁盘信息取不到时不能崩, 也不能借机放开限制
