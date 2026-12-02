@@ -7739,6 +7739,13 @@ _plat_verify(){
   return 0
 }
 
+# 卸载在载入段之前分派。cmd_uninstall 只是转给受管仓库里的 uninstall.sh, 用不到段里的任何东西;
+# 而段一缺(手工删了、磁盘清理, 或 v1.14.0 的非 purge 卸载删了它), 下面载入段那一步就让 pdg 整个停下 ——
+# 缺段提示里说 update、rollback、覆盖重装都跑不起来, 卸载得是那条始终能走的路。只提前这一条:
+# 其它命令照旧在文件末尾的 case 里、段载入之后分派(那里的 uninstall|rm 留着, 用法与测试都认它)。
+# tests/test-cli-dispatch.py 抽这一行跑参数与退出码; tests/test-pdg-part-loader.sh 核它在第一个段之前、缺段时真能走到。
+case "${1:-}" in uninstall|rm) shift || true; cmd_uninstall "$@"; exit $?;; esac
+
 # 切平台: 全局锁 + 快照 + 就地备份, 任一步失败恢复原平台与原配置并返回非 0。
 # 以前这里只写个标记就 run_all_migrations 并恒返回 0: Android→iOS 缺 probe81/描述文件模板,
 # iOS→Android 的 nft 里 GMS 5228-5230 回不来、mihomo 配置里 MITM-OUT 还留着, 而命令还说"已确认"。
@@ -8878,13 +8885,6 @@ _ssh_revert_arm(){              # 起自动回退定时器
 
 _ssh_revert_disarm(){ systemctl stop "$_SSH_REVERT_UNIT.timer" >/dev/null 2>&1 || true
                       systemctl reset-failed "$_SSH_REVERT_UNIT" >/dev/null 2>&1 || true; }
-
-# 卸载在载入段之前分派。cmd_uninstall 只是转给受管仓库里的 uninstall.sh, 用不到段里的任何东西;
-# 而段一缺(手工删了、磁盘清理, 或 v1.14.0 的非 purge 卸载删了它), 下面载入段那一步就让 pdg 整个停下 ——
-# 缺段提示里说 update、rollback、覆盖重装都跑不起来, 卸载得是那条始终能走的路。只提前这一条:
-# 其它命令照旧在文件末尾的 case 里、段载入之后分派(那里的 uninstall|rm 留着, 用法与测试都认它)。
-# tests/test-cli-dispatch.py 抽这一行跑参数与退出码; tests/test-pdg-part-loader.sh 核它在第一个段之前、缺段时真能走到。
-case "${1:-}" in uninstall|rm) shift || true; cmd_uninstall "$@"; exit $?;; esac
 
 # @pdg-part lan
 _pdg_part_f="$(_pdg_part lan)" || exit 1
