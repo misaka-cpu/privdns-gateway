@@ -9,9 +9,15 @@
    改动的生产文件只能是登记的那几个。比的是历史事实, 以后再改这些段不会让它失效。
    还没提交时(本机开发)比工作树与 HEAD。取不到历史(不是 git 仓库 / 浅克隆缺父提交)判失败, 不跳过。
 §3 判据自己的负控(不碰 git): 合成一对"上一版 / 这一版", 先验判据放行正确的搬移, 再验段里少一行、入口别处改字、
-   载入语句写错、新增代码没登记或出现两次、顺手改了别的生产文件, 每一种都被拦下。
+   载入语句写错、新增代码没登记或出现两次、顺手改了别的生产文件, 每一种都被拦下; 再验 §4 的判据放行登记过的跨段依赖、
+   拦下没登记的、登记了却已不存在的、提供方载入得比使用方晚的。
+§4 跨段常量(看工作树): 一个段读到的大写常量若是在**另一个段**的顶层赋值的, 必须登记在 CROSS 里(谁读、谁提供、为什么),
+   而且提供它的段在入口里先载入。入口读段里的常量不归这一条管(入口在所有段载入之后才分派命令)。
+   背景: 各段在启动时按固定顺序一次全部载入, 跨段读常量平时没事; 但改了载入顺序、或者测试里单独 source 一个段时,
+   它会悄悄变成空值(2026-12-02 只读检查时发现 adblock 段读 lan 段的 ACME_HOME)。
 """
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -73,6 +79,12 @@ STEPS = {
             "allow": {"deploy/bot/pdg.sh", "lib/pdg/lan.sh", "lib/modules.sh"}},
 }
 
+# 跨段读常量的登记: (读它的段, 常量名, 定义它的段) → 为什么可以。§4 要求实际存在的跨段依赖恰好就是这几条。
+CROSS = {
+    ("adblock", "ACME_HOME", "lan"): "去广告的基础设施放行集合要排除 acme.sh 的家目录; ACME_HOME 是内网面板那一段的常量,"
+                                     " 拆分前就定义在 adblock 区域之前, 拆分后由 lan 段先载入提供",
+}
+
 PASS = [0]
 FAIL = [0]
 
@@ -121,6 +133,39 @@ def check_move(entry_a, read_a, entry_b, read_b, extra, changed, allow):
     other = sorted(p for p in changed if p.startswith(PROD) and p not in allow)
     if other:
         probs.append("这一步还改了别的生产文件: %s" % other[:6])
+    return probs
+
+
+_CONST_DEF = re.compile(r"^(?:declare\s+-\S+\s+|readonly\s+|export\s+)?([A-Z][A-Z0-9_]*)=", re.M)
+_CONST_REF = re.compile(r"\$\{?([A-Z][A-Z0-9_]*)")
+
+
+def cross_part_refs(parts):
+    """parts: {段名: 段文件全文}。返回 {(读它的段, 常量名, 定义它的段)}: 段 P 读到、P 自己没在顶层赋值、
+    而另一个段 Q 在顶层赋值了的大写常量。注释行不算。"""
+    defs = {n: set(_CONST_DEF.findall(t)) for n, t in parts.items()}
+    found = set()
+    for p, t in parts.items():
+        code = "\n".join(l for l in t.split("\n") if not l.lstrip().startswith("#"))
+        for name in set(_CONST_REF.findall(code)) - defs[p]:
+            for q, d in defs.items():
+                if q != p and name in d:
+                    found.add((p, name, q))
+    return found
+
+
+def check_cross(found, order, registry):
+    """found = cross_part_refs 的结果; order = 入口里段的载入顺序; registry = CROSS。返回问题列表, 空 = 通过。"""
+    probs = []
+    for k in sorted(found - set(registry)):
+        probs.append("段「%s」读了段「%s」定义的 %s, 但没登记在 CROSS 里" % (k[0], k[2], k[1]))
+    for k in sorted(set(registry) - found):
+        probs.append("CROSS 登记了 %s(%s ← %s), 但现在已经没有这条依赖了(删掉登记)" % (k[1], k[0], k[2]))
+    for p, name, q in sorted(found & set(registry)):
+        if p not in order or q not in order:
+            probs.append("%s: 段「%s」或「%s」不在入口的载入顺序里(%s)" % (name, p, q, order))
+        elif order.index(q) > order.index(p):
+            probs.append("%s: 提供它的段「%s」载入得比读它的段「%s」晚(载入顺序 %s)" % (name, q, p, order))
     return probs
 
 
@@ -251,6 +296,36 @@ def main():
     for why, kw in cases:
         probs = run(**kw)
         (ok if probs else bad)("负控: %s → 拦下(%s)" % (why, "; ".join(probs)[:110] if probs else "没拦住"))
+
+    # §4 的判据: 合成三段 p / q / r, q 提供 K, p 读 K
+    syn = {"q": hdr + 'K="/x"\nq(){ :; }\n', "p": hdr + 'p(){ echo "$K" "${OWN}"; }\nOWN=1\n', "r": hdr + "# $K 只出现在注释里\nr(){ :; }\n"}
+    reg = {("p", "K", "q"): "合成"}
+    f0 = cross_part_refs(syn)
+    (ok if f0 == {("p", "K", "q")} else bad)("跨段依赖的找法: 读到的、别段定义的才算, 自己定义的与注释里的不算(实得 %s)" % sorted(f0))
+    (ok if check_cross(f0, ["q", "p", "r"], reg) == [] else bad)("正控: 登记过、提供方先载入 → 放行(%s)" % check_cross(f0, ["q", "p", "r"], reg))
+    xcases = [
+        ("没登记的跨段依赖", (f0, ["q", "p", "r"], {})),
+        ("登记了却已不存在", (set(), ["q", "p", "r"], reg)),
+        ("提供方载入得比使用方晚", (f0, ["p", "q", "r"], reg)),
+        ("又多读了一个别段的常量", (cross_part_refs(dict(syn, r=hdr + 'r(){ echo "$K"; }\n')), ["q", "p", "r"], reg)),
+    ]
+    for why, args in xcases:
+        probs = check_cross(*args)
+        (ok if probs else bad)("负控: %s → 拦下(%s)" % (why, "; ".join(probs)[:110] if probs else "没拦住"))
+
+    print("\n── 4. 跨段常量(工作树) ──")
+    if not files:
+        ok("还没有拆出去的段, 这一节没有要比的")
+    else:
+        texts = {n: (pdir / (n + ".sh")).read_text(encoding="utf-8") for n in files}
+        found = cross_part_refs(texts)
+        probs = check_cross(found, names, CROSS)
+        if probs:
+            for m in probs:
+                bad(m)
+        else:
+            ok("跨段读常量恰好是登记的 %d 条, 提供方都先载入: %s(载入顺序 %s)"
+               % (len(found), "; ".join("%s ← %s 的 %s" % (k[0], k[2], k[1]) for k in sorted(found)) or "无", names))
 
     print("─" * 46)
     print("通过 %d, 失败 %d" % (PASS[0], FAIL[0]))
