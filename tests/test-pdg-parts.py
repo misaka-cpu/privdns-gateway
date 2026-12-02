@@ -77,6 +77,10 @@ STEPS = {
     # 已经挪到这一段前面(那一笔只挪不改, 所以这一步拿它当上一版)。_nft_apply_main / _lan_nft_reapply 留在入口。
     "lan": {"extra": "",
             "allow": {"deploy/bot/pdg.sh", "lib/pdg/lan.sh", "lib/modules.sh"}},
+    # 第三段(救援平面 rescue): 入口不新增代码, 把 UNIT_DIR 起到 _rescue_status 收尾那一整块(含 cmd_rescue)换成载入块。
+    # 卸载的提前分派在上一个提交里已经挪到这一块前面(只挪不改, 这一步拿它当上一版)。
+    "rescue": {"extra": "",
+               "allow": {"deploy/bot/pdg.sh", "lib/pdg/rescue.sh", "lib/modules.sh"}},
 }
 
 # 跨段读常量的登记: (读它的段, 常量名, 定义它的段) → 为什么可以。§4 要求实际存在的跨段依赖恰好就是这几条。
