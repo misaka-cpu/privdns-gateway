@@ -8,7 +8,8 @@
 会被重构、被拆分,而一条"还没验"的账不该跟着代码一起漂走。
 
 - 代码位置:`lib/rescue.sh`(常量与清单真源)、`deploy/rescue/`(服务本体)、
-  `deploy/bot/rescue_nft.py`(放行注入)、`deploy/bot/pdg.sh` 的 `cmd_rescue` / `migrate_rescue_plane`
+  `deploy/bot/rescue_nft.py`(放行注入)、`lib/pdg/rescue.sh` 的 `cmd_rescue`(pdg.sh 拆出去的段, 装成 `/opt/pdg-bot/pdg-rescue.sh`)、
+  `deploy/bot/pdg.sh` 的 `migrate_rescue_plane`
 - 相关测试:`tests/test-rescue-lifecycle.sh`、`tests/test-rescue-sets.py`、
   `tests/test-rescue-breakglass.py`、`tests/test-rescue-legacy-confirm.py`、
   `tests/test-rescue-server.py`、`tests/test-rescue-socket.py`、`tests/test-rescue-auth.py`
