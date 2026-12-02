@@ -242,8 +242,8 @@ assert_fail_rollback "受管目标 #12 安装失败" "PLATFORM=ios FAIL_NTH=12"
 # "末项失败也能回滚"这条就没被测到, 而它恰恰是最容易漏的那一项。
 # 沿革: 6.1C 加 nftlive.py, 6.2B 加 dotwitness.py, 内网面板加 lanroute.py + lanpanel.py,
 #       WLOC 退役减 mitm_server.py + mitm_wloc.py(36 → 34), 内核跟随加 kernelfollow.py(35), 安装清单加 installset.py(36),
-#       pdg.sh 拆出 adblock 段加 pdg-adblock.sh(37), 拆出内网面板段加 pdg-lan.sh(38)。
-assert_fail_rollback "受管目标 #38 安装失败" "PLATFORM=ios FAIL_NTH=38"   # 末项序号 = iOS 清单长度; 加模块时必须跟着改(见 HANDOFF §10.5)
+#       pdg.sh 拆出 adblock 段加 pdg-adblock.sh(37), 拆出内网面板段加 pdg-lan.sh(38), 拆出救援平面段加 pdg-rescue.sh(39)。
+assert_fail_rollback "受管目标 #39 安装失败" "PLATFORM=ios FAIL_NTH=39"   # 末项序号 = iOS 清单长度; 加模块时必须跟着改(见 HANDOFF §10.5)
 
 # Android: 这几个 iOS 专属文件根本不该被安装 → 即使注入同名失败也不影响更新。
 # probe81.py 不在此列了 —— 它现在 Android 也装, 装失败必须回滚(见上面的公共件循环)。

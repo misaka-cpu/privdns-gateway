@@ -6,6 +6,7 @@
 # 二、在临时树里真跑整份入口(走分派的默认分支 __probe, 只打印用法, 不要 root、不碰系统):
 #     段在 → 打印用法、返回 0; 段缺 / 截断成语法错误 → 提示、返回 1、不进分派;
 #     截断在两个函数之间 / 换成别的版本 → 能载入(内容配不配套交给安装清单, 见 STEP1.md 3.3)。
+#     每一段各缺一次(建议 4 第三段起): 提示报的是缺的那一段, 卸载照样走到; 几段都缺时报第一个载入的段。
 # 三、拼回的整份(tests/pdg_source.py)本身是能独立运行的完整脚本; 段里的常量在入口载入后就有。
 set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -136,6 +137,32 @@ rc="$(bash -c 'source "$1" __probe >/dev/null; declare -F migrate_adblock >/dev/
 rc="$(bash -c 'source "$1" __probe >/dev/null; declare -F _pdg_part_other_version >/dev/null && echo LOADED' _ "$T/deploy/bot/pdg.sh" 2>"$WORK/err")"
 [[ "$rc" == LOADED ]] && ok "段换成别的版本: 照样载入(版本配不配套由安装清单判, 入口不另比摘要)" || bad "别的版本: $rc"
 cp "$WORK/adblock.good" "$T/lib/pdg/adblock.sh"
+
+# 每一段缺了都一样(建议 4 第三段起逐段核, 不只上面细看的 adblock): 提示报的是缺的那一段、不进分派; 卸载照样走到。
+# 几段都缺时, 报的是入口里第一个载入的段(载入在原位置、按出现顺序)。
+order="$(grep '^# @pdg-part ' "$ENTRY" | awk '{print $3}' | tr '\n' ' ')"
+n_each=0
+for f in "$T"/lib/pdg/*.sh; do
+  n="$(basename "$f" .sh)"; n_each=$((n_each + 1))
+  mv "$f" "$WORK/part.$n"
+  rc="$(run_entry __probe)"
+  [[ "$rc" == 1 ]] && grep -q "缺少拆出去的一段「$n」" "$WORK/err" && ! grep -q '^用法' "$WORK/out" \
+    && ok "缺「$n」段: 返回 1、提示报的是「$n」、没进分派" || bad "缺「$n」段: rc=$rc / err=$(head -c 120 "$WORK/err")"
+  if [[ "$(id -u)" != 0 ]]; then
+    rc="$(run_entry uninstall)"
+    [[ "$rc" == 1 && "$(cat "$WORK/out")" == "请用 root: sudo pdg uninstall" ]] && ! grep -q '缺少拆出去的一段' "$WORK/err" \
+      && ok "缺「$n」段时 pdg uninstall 照样走到卸载" || bad "缺「$n」段时 pdg uninstall: rc=$rc / out=$(head -c 80 "$WORK/out") / err=$(head -c 120 "$WORK/err")"
+  fi
+  mv "$WORK/part.$n" "$f"
+done
+[[ "$n_each" == "$(wc -w <<<"$order")" ]] && ok "逐段核过的段数 = 入口里的段数($n_each: $order)" || bad "逐段核了 $n_each 段, 入口里是: $order"
+mkdir "$WORK/allparts"; mv "$T"/lib/pdg/*.sh "$WORK/allparts/"
+rc="$(run_entry __probe)"; first="${order%% *}"
+[[ "$rc" == 1 ]] && grep -q "缺少拆出去的一段「$first」" "$WORK/err" && [[ "$(grep -c '缺少拆出去的一段' "$WORK/err")" == 1 ]] \
+  && ok "几段都缺: 只报第一个载入的「$first」" || bad "几段都缺: rc=$rc / err=$(head -c 160 "$WORK/err")"
+mv "$WORK/allparts/"*.sh "$T/lib/pdg/"
+rc="$(run_entry __probe)"
+[[ "$rc" == 0 ]] && ok "放回之后又能正常载入" || bad "放回之后: rc=$rc / $(head -c 120 "$WORK/err")"
 
 echo
 echo "══ 三、拼回的整份 ══"
