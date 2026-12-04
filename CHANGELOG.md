@@ -2,6 +2,48 @@
 
 本项目按语义化 `v1.x` tag 正式发布;以下按版本/日期记录主要变化,完整提交见 git 历史。
 
+## 2026-12-04 — v1.14.3(pdg.sh 拆出第三段: 救援平面那一段搬进 `lib/pdg/rescue.sh`)
+
+**`pdg.sh` 按段拆分的第三段: 救援平面。** 那 564 行原样搬进 `lib/pdg/rescue.sh`, 装成 `/opt/pdg-bot/pdg-rescue.sh`, 入口在原来的位置载入它,
+入口本身少了 560 行(9661 → 9101)。`pdg rescue` 的各个子命令、救援页和救援平面本身的行为都没变。机制与前两段(v1.14.0 去广告、v1.14.2 内网面板)相同。
+
+### 怎么升到这一版
+- 已在 v1.14.x: 普通 `pdg update`。升级时先装运行模块(包括新的 `pdg-rescue.sh`)、再装入口, 新入口第一次运行时三段都已在盘上。
+  内核钉值没变(mihomo v1.19.34), 不换内核; 安装清单多一项(iOS 49 → 50、Android 45 → 46), doctor「安装清单」的程序文件数各 +1(iOS 42 → 43、Android 38 → 39),
+  升完 `sudo pdg manifest verify` 应是「结论: 一致」。
+- 救援平面已经启用的机器: 升级时跑的迁移 `migrate_rescue_plane` 留在入口、一行没改, 只是它调用的救援函数改从段里来, 所以升级输出应与 v1.14.2 相同
+  (源码推断; 预验的测试机没启用救援平面, 见下)。
+- 更早的版本: 升到本版的路径与 v1.14.0 的条目相同。
+- 用分支部署 SOP(`docs/BRANCH-BUNDLE-DEPLOYMENT.md`)的: 第 5 步按 `lib/pdg/*.sh` 装段, 新的 `rescue.sh` 也在里面, 写法不用改。
+
+### 变化
+- 救援平面那一段(24 个 `_rescue_*` 函数、夹在它们中间的 `cmd_rescue`, 以及常量 `UNIT_DIR`、`RESCUE_INTENT_KEY`、`RESCUE_BIND_KEY`)从入口原样搬进 `lib/pdg/rescue.sh`。
+  段外调用它们的几处(`migrate_firewall_to_pdg`、`migrate_rescue_plane`、`_switchcore_nft` 和命令分派)留在入口, 都在三段载入之后才运行。
+- 别和 `lib/rescue.sh` 弄混: 那是救援常量的单一事实源, 装成 `/opt/pdg-bot/rescue.sh`, 这一版没动。新段装成 `/opt/pdg-bot/pdg-rescue.sh`。
+- 载入顺序与拆分前一样: 救援平面这一段在入口里排得最靠前, 所以是 rescue → lan → adblock。三段都缺时提示报的是「rescue」。
+  缺 rescue 段时的修补命令: `sudo install -m644 /opt/privdns-gateway/lib/pdg/rescue.sh /opt/pdg-bot/pdg-rescue.sh`。
+- `pdg uninstall`(及 `pdg rm`)的提前分派又往前挪到 rescue 段之前(注释与那一行原样挪, 文件行数不变), 缺 rescue 段时卸载照样走得到。
+- 运行模块表(`lib/modules.sh`)多一行 `lib/pdg/rescue.sh pdg-rescue.sh 644`; 安装、卸载、安装清单都按 `lib/pdg/` 前缀认段, 不用另改。
+  非 purge 卸载那一行「保留: /opt/pdg-bot 下 … —— pdg 命令拆出去的段」现在列出三段(先后看目录顺序; 源码推断, 预验没跑非 purge 卸载)。
+- 文档: `docs/TROUBLESHOOTING-PLAYBOOK.md` 缺段那一条按载入顺序列出三段; `docs/rescue-plane-acceptance.md` 的代码位置把 `cmd_rescue` 指到 `lib/pdg/rescue.sh`。
+
+### 已知限制与验证边界
+- 本版发布提交自己的标准 CI 与验收结果登记在包外发布记录里, 不写进本条目; 官方取件验证与正式机升级到本文定稿时未取得, 以本版的 Release 为准。
+- 隔离预验(拆分提交上, 一台测试机、只 iOS、本地模型取件源)走过六轮: 全新安装; 缺 rescue 段时 `pdg status` / `pdg rescue status` 拒绝运行、按提示修补后回到一致;
+  缺 rescue 段时 `pdg uninstall --purge` 照常卸完; v1.14.2 普通 `pdg update` 上来(rescue 段先于入口落盘, 由采样器直接观测)再升一次; 本版自己回滚失败的升级(入口与三段一起还原);
+  v1.14.2 回滚失败的升级(撤掉它没有的 rescue 段)之后 `--to` 升到本版。发布提交比拆分提交只多本条目。
+- 救援平面的启用态没有在真机上跑过: 预验的测试机按设计保持停用(没给 `PDG_RESCUE_BIND`, 内网卡段里也不是恰好一个本机地址), 三处升级 / 回滚走的都是「保持停用」那一支;
+  `pdg rescue bind / enable / disable / rotate` 和启用态下的升级、回滚只有本机测试覆盖。Android 只在本机的 e2e 里测过。
+- v1.14.0 条目里的已知限制不变, 现在对三段都成立(例如缺段时救援页里会调用 pdg 的那几项照样跑不起来)。
+
+### 测试 / CI
+- `test-pdg-parts.py` 登记 rescue 段: 引入它的那一笔相对父提交只搬不改, 只许改 `deploy/bot/pdg.sh`、`lib/pdg/rescue.sh`、`lib/modules.sh`。
+  另加第四节: 一段读另一段在顶层赋值的大写常量时, 必须登记在 `CROSS` 里(谁读、谁给、为什么), 给的那段还要先载入; 过期的登记也算失败。
+  现在登记的只有一条: adblock 段读 lan 段的 `ACME_HOME`。合成负控核过未登记、过期、给的段载入太晚三种都会转红。
+- `test-pdg-part-loader.sh` 轮流拿掉每一段: pdg 必须恰好报出那一段, `pdg uninstall` 仍要走到 `cmd_uninstall`; 三段全缺时报最先载入的那一段。
+- 模块计数跟着改(iOS 39 个模块、安装集 50 项, Android 35 个模块): `test-install-txn.py`、`test-invariants.py`、`update_invariants.py`、`test-update-faults.sh`。
+- `test-pipefail-grepq-guard.py` 的登记表把三条(`ss -ltn`、`nft list tables`、取候选地址的那段 awk)记到 `lib/pdg/rescue.sh` 名下。
+
 ## 2026-11-30 — v1.14.2(pdg.sh 拆出第二段: 内网面板那一段搬进 `lib/pdg/lan.sh`)
 
 **`pdg.sh` 按段拆分的第二段: 内网面板(方案 B)。** 那 1213 行原样搬进 `lib/pdg/lan.sh`, 装成 `/opt/pdg-bot/pdg-lan.sh`, 入口在原来的位置载入它,
