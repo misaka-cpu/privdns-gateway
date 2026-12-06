@@ -268,7 +268,7 @@ CLI 回滚还多一层:落盘对这一组是**整组替换**,所以动手之前�
 
 `deploy/bot/iosprofile.py` 是唯一的生成实现,`deploy/bot/iosstate.py` 是唯一的状态机:
 
-- Bot(`deploy/bot/pdg-bot.py`)与 CLI(`deploy/bot/pdg.sh` 的 `cmd_ios`)都调它们;
+- Bot(`deploy/bot/pdg-bot.py`)与 CLI(`lib/pdg/ios.sh` 的 `cmd_ios`; pdg.sh 拆出去的段, 装成 `/opt/pdg-bot/pdg-ios.sh`)都调它们;
 - 它们**不反向 import** `pdg-bot.py`,输入全部显式传参,不读 Telegram 会话状态;
 - 只用标准库(`plistlib` / `hashlib` / `uuid` / `json`),不新增第三方依赖;
 - 注册进 `lib/modules.sh` 的 `PDG_IOS_MODULES`(install / update / uninstall 三方同一份清单);
@@ -290,7 +290,7 @@ pdg ios repair          # 按记录逐字节复原 current(复原不了就拒绝
 
 上面两条会开临时下载通道,其余四条只读、**不开任何端口**。
 
-**临时下载通道**(`deploy/bot/pdg.sh` 的 `_ios_offer_download`,两条命令共用一处实现):
+**临时下载通道**(`lib/pdg/ios.sh` 的 `_ios_offer_download`,两条命令共用一处实现):
 二维码 → 临时 HTTP `:8443` → 只对内网卡段的临时 nft 放行 → 按回车或 10 分钟后一起撤掉,
 临时目录连同那份产物一起删。文件名带一次性随机串,同网段的别的设备猜不到这一次的路径。
 文件是先落到临时目录再由通道下发的,服务器上不留副本。
