@@ -81,6 +81,11 @@ STEPS = {
     # 卸载的提前分派在上一个提交里已经挪到这一块前面(只挪不改, 这一步拿它当上一版)。
     "rescue": {"extra": "",
                "allow": {"deploy/bot/pdg.sh", "lib/pdg/rescue.sh", "lib/modules.sh"}},
+    # 第四段(iOS 描述文件 ios): 入口不新增代码, 把「iOS 生命周期的只读子命令」起到 cmd_ios 收尾那一整块(含临时下载通道 _ios_offer_*)
+    # 换成载入块。快照 / 回滚用的 _pdg_ios_* 留在入口。cmd_uninstall 与卸载的提前分派在上一个提交里已经一起挪到这一块前面
+    # (只挪不改, 这一步拿它当上一版)。
+    "ios": {"extra": "",
+            "allow": {"deploy/bot/pdg.sh", "lib/pdg/ios.sh", "lib/modules.sh"}},
 }
 
 # 跨段读常量的登记: (读它的段, 常量名, 定义它的段) → 为什么可以。§4 要求实际存在的跨段依赖恰好就是这几条。
