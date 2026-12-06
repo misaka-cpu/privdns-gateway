@@ -34,7 +34,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import tmpguard          # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
-PDG = "deploy/bot/pdg.sh"
+PDG = "lib/pdg/ios.sh"   # pdg.sh 拆出去的 iOS 段(建议 4 第四段); 改坏器的锚点都在段里
 TOUCHED = [ROOT / PDG]
 
 PASS, FAIL = [0], [0]
@@ -171,7 +171,7 @@ for p in TOUCHED:
     if os.stat(p).st_mode != modes[p]:
         bad("正式树权限位变了! %s" % p.name); clean = False
 if clean:
-    ok("正式树未被污染: pdg.sh sha256 与 mode 均一致")
+    ok("正式树未被污染: ios 段 sha256 与 mode 均一致")
 
 print("-" * 62)
 print("ios-offer-leak-negative-controls.py: 通过 %d, 失败 %d" % (PASS[0], FAIL[0]))
