@@ -3657,6 +3657,19 @@ ic_gate(){
   return 0
 }
 
+cmd_uninstall(){
+  need_root uninstall
+  if [[ -f "$REPO_DIR/uninstall.sh" ]]; then bash "$REPO_DIR/uninstall.sh" "${1:-}"
+  else c_y "没找到 $REPO_DIR/uninstall.sh, 先 pdg update 拉取仓库"; fi
+}
+
+# 卸载在载入段之前分派。cmd_uninstall 只是转给受管仓库里的 uninstall.sh, 用不到段里的任何东西;
+# 而段一缺(手工删了、磁盘清理, 或 v1.14.0 的非 purge 卸载删了它), 下面载入段那一步就让 pdg 整个停下 ——
+# 缺段提示里说 update、rollback、覆盖重装都跑不起来, 卸载得是那条始终能走的路。只提前这一条:
+# 其它命令照旧在文件末尾的 case 里、段载入之后分派(那里的 uninstall|rm 留着, 用法与测试都认它)。
+# tests/test-cli-dispatch.py 抽这一行跑参数与退出码; tests/test-pdg-part-loader.sh 核它在第一个段之前、缺段时真能走到。
+case "${1:-}" in uninstall|rm) shift || true; cmd_uninstall "$@"; exit $?;; esac
+
 # iOS 生命周期的只读子命令。这几个**不开**临时下载端口 —— 它们只是看记录。
 # (取回上一版要把文件送到手机上, 因此不在这里, 见 cmd_ios_previous。)
 cmd_ios_state(){
@@ -4613,12 +4626,6 @@ cmd_ios(){
   _ios_offer_download "$OUT" "$IP" "$CIDR" "DoT:  $HOST"
   rc=$?
   return $rc
-}
-
-cmd_uninstall(){
-  need_root uninstall
-  if [[ -f "$REPO_DIR/uninstall.sh" ]]; then bash "$REPO_DIR/uninstall.sh" "${1:-}"
-  else c_y "没找到 $REPO_DIR/uninstall.sh, 先 pdg update 拉取仓库"; fi
 }
 
 menu(){
@@ -7738,13 +7745,6 @@ _plat_verify(){
   fi
   return 0
 }
-
-# 卸载在载入段之前分派。cmd_uninstall 只是转给受管仓库里的 uninstall.sh, 用不到段里的任何东西;
-# 而段一缺(手工删了、磁盘清理, 或 v1.14.0 的非 purge 卸载删了它), 下面载入段那一步就让 pdg 整个停下 ——
-# 缺段提示里说 update、rollback、覆盖重装都跑不起来, 卸载得是那条始终能走的路。只提前这一条:
-# 其它命令照旧在文件末尾的 case 里、段载入之后分派(那里的 uninstall|rm 留着, 用法与测试都认它)。
-# tests/test-cli-dispatch.py 抽这一行跑参数与退出码; tests/test-pdg-part-loader.sh 核它在第一个段之前、缺段时真能走到。
-case "${1:-}" in uninstall|rm) shift || true; cmd_uninstall "$@"; exit $?;; esac
 
 # 切平台: 全局锁 + 快照 + 就地备份, 任一步失败恢复原平台与原配置并返回非 0。
 # 以前这里只写个标记就 run_all_migrations 并恒返回 0: Android→iOS 缺 probe81/描述文件模板,
