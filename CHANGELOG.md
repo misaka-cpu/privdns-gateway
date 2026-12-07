@@ -2,6 +2,48 @@
 
 本项目按语义化 `v1.x` tag 正式发布;以下按版本/日期记录主要变化,完整提交见 git 历史。
 
+## 2026-12-07 — v1.14.4(pdg.sh 拆出第四段: iOS 描述文件那一段搬进 `lib/pdg/ios.sh`)
+
+**`pdg.sh` 按段拆分的第四段: iOS 描述文件。** 那 957 行原样搬进 `lib/pdg/ios.sh`, 装成 `/opt/pdg-bot/pdg-ios.sh`, 入口在原来的位置载入它,
+入口本身少了 953 行(9101 → 8148)。`pdg ios` 的各个子命令(描述文件的生成、查看、上一版, 以及临时下载通道)行为都没变。
+机制与前三段(v1.14.0 去广告、v1.14.2 内网面板、v1.14.3 救援平面)相同。
+
+### 怎么升到这一版
+- 已在 v1.14.x: 普通 `pdg update`。升级时先装运行模块(包括新的 `pdg-ios.sh`)、再装入口, 新入口第一次运行时四段都已在盘上。
+  内核钉值没变(mihomo v1.19.34), 不换内核; 安装清单多一项(iOS 50 → 51、Android 46 → 47), doctor「安装清单」的程序文件数各 +1(iOS 43 → 44、Android 39 → 40),
+  升完 `sudo pdg manifest verify` 应是「结论: 一致」。
+- Android 也装这一段: 它登记在两个平台共用的运行模块表里, 因为入口启动时在两个平台上都要载入全部的段。Android 上用不到它, `pdg ios` 照旧被平台检查拒绝。
+- 生成过描述文件的机器: 升级只换代码, 已生成的描述文件和它的记录不动, `pdg ios status` 升级前后应打出相同的内容
+  (源码推断; 预验的测试机从没生成过描述文件, 前后相同只在「没生成过」的情形下实测过)。
+- 更早的版本: 升到本版的路径与 v1.14.0 的条目相同。
+- 用分支部署 SOP(`docs/BRANCH-BUNDLE-DEPLOYMENT.md`)的: 第 5 步按 `lib/pdg/*.sh` 装段, 新的 `ios.sh` 也在里面, 写法不用改。
+
+### 变化
+- iOS 描述文件那一段(只读的生命周期子命令 `cmd_ios_state` / `cmd_ios_previous` 与 `cmd_ios`、取 DoT 主机名与地址的三个函数、临时下载通道的 26 个 `_ios_offer_*` 函数,
+  共 32 个函数, 以及常量 `IOS_TMPL` 与 `IOS_OFFER_*` 共 10 个)从入口原样搬进 `lib/pdg/ios.sh`。段外调用它们的只有交互菜单和命令分派, 都在四段载入之后才运行;
+  快照与回滚用的 `_pdg_ios_*` 那几个函数留在入口。这一段不读入口或别的段在顶层赋值的变量。
+- 载入顺序: iOS 这一段在入口里排得最靠前, 所以现在是 ios → rescue → lan → adblock。几段都缺时提示报的是最先载入的那一段, 也就是「ios」。
+  缺 ios 段时的修补命令: `sudo install -m644 /opt/privdns-gateway/lib/pdg/ios.sh /opt/pdg-bot/pdg-ios.sh`。
+- `pdg uninstall`(及 `pdg rm`)的提前分派连同 `cmd_uninstall` 的定义一起挪到 ios 段之前(13 行原样挪, 文件行数不变), 缺 ios 段时卸载照样走得到。
+- 运行模块表(`lib/modules.sh`)在 rescue 那行后面多一行 `lib/pdg/ios.sh pdg-ios.sh 644`; 安装、卸载、安装清单都按 `lib/pdg/` 前缀认段, 不用另改。
+  非 purge 卸载那一行「保留: /opt/pdg-bot 下 … —— pdg 命令拆出去的段」现在列出四段(源码推断, 预验没跑非 purge 卸载)。
+- 文档: `docs/TROUBLESHOOTING-PLAYBOOK.md` 缺段那一条按载入顺序列出四段, 并注明 Android 上也装 `pdg-ios.sh`; `docs/ios-profile-lifecycle.md` 把 `cmd_ios` 与 `_ios_offer_download` 指到 `lib/pdg/ios.sh`。
+
+### 已知限制与验证边界
+- 本版发布提交自己的标准 CI 与验收结果登记在包外发布记录里, 不写进本条目; 官方取件验证与正式机升级到本文定稿时未取得, 以本版的 Release 为准。
+- 隔离预验(拆分提交上, 一台测试机、只 iOS、本地模型取件源)走过六轮: 全新安装; 缺 ios 段时 `pdg status` / `pdg ios status` 拒绝运行、按提示修补后回到一致;
+  缺 ios 段时 `pdg uninstall --purge` 照常卸完; v1.14.3 普通 `pdg update` 上来(ios 段先于入口落盘, 由采样器直接观测; `pdg ios status` 前后相同)再升一次;
+  本版自己回滚失败的升级(入口与四段一起还原); v1.14.3 回滚失败的升级(撤掉它没有的 ios 段)之后 `--to` 升到本版。发布提交比拆分提交只多本条目。
+- 生成过描述文件以后的 `pdg ios status`, 以及 `pdg ios` / `pdg ios previous` 的临时下载通道, 没在真机上跑: 预验的测试机从没生成过描述文件、没开过通道。
+  通道的行为由 CI 里的 test-ios-offer-* 在拼回的整份上覆盖; 10 支 ios-offer 负控(不进 CI)在本机拆分前后各跑一遍, 结果相同。Android 上装这一段只有 CI 里的测试覆盖。
+- v1.14.3 条目里的验证边界(救援平面启用态没在真机上跑)与 v1.14.0 条目里的已知限制不变, 后者现在对四段都成立。
+
+### 测试 / CI
+- `test-pdg-parts.py` 登记 ios 段: 引入它的那一笔相对父提交(挪 `cmd_uninstall` 与提前分派的那一笔)只搬不改。跨段常量仍只有登记过的那一条(adblock 段读 lan 段的 `ACME_HOME`)。
+- `test-pdg-part-loader.sh` 逐段拿掉的循环是通用的, 不用改就覆盖了缺 ios 段: pdg 必须恰好报出「ios」, `pdg uninstall` 仍要走到 `cmd_uninstall`。
+- 模块计数跟着改(iOS 40 个模块、安装集 51 项, Android 36 个模块): `test-install-txn.py`、`test-invariants.py`、`update_invariants.py`、`test-update-faults.sh`。
+- `tests/negctl/` 里 10 支 ios-offer 负控改打 `lib/pdg/ios.sh`: 它们从 iOS 代码取锚点、在副本里改坏, 提示里也改成指名这一段。
+
 ## 2026-12-04 — v1.14.3(pdg.sh 拆出第三段: 救援平面那一段搬进 `lib/pdg/rescue.sh`)
 
 **`pdg.sh` 按段拆分的第三段: 救援平面。** 那 564 行原样搬进 `lib/pdg/rescue.sh`, 装成 `/opt/pdg-bot/pdg-rescue.sh`, 入口在原来的位置载入它,
