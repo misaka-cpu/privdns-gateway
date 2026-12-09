@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 import tmpguard  # noqa: E402
 
 BAK = tmpguard.mkdtemp(prefix="negctl-kfollow.")
-TOUCHED = ["deploy/bot/kernelfollow.py", "deploy/bot/pdg.sh", "deploy/bot/checks.py"]
+TOUCHED = ["deploy/bot/kernelfollow.py", "deploy/bot/pdg.sh", "lib/pdg/kernel.sh", "deploy/bot/checks.py"]
 SHA = {}
 for f in TOUCHED:
     shutil.copyfile(os.path.join(ROOT, f), os.path.join(BAK, f.replace("/", "__")))
@@ -131,6 +131,7 @@ def nc(num, title, f, old, new, gates):
 
 K = "deploy/bot/kernelfollow.py"
 P = "deploy/bot/pdg.sh"
+KS = "lib/pdg/kernel.sh"   # pdg.sh 拆出去的内核跟随段(建议 4 第五段); 锚点在 pdg kernel 那一块里的几条改打它
 C = "deploy/bot/checks.py"
 
 nc(1, "预发布不再被拒", K,
@@ -159,22 +160,22 @@ nc(6, "护栏放行低于钉值", K,
 nc(7, "体检对照永远无退步", K,
    'return sorted(k for k, v in before.items() if v == "ok" and after.get(k) != "ok")',
    'return []', [PY, SH])
-nc(8, "换核前不核归档摘要", P,
+nc(8, "换核前不核归档摘要", KS,
    '  if ! pdg_verify_sha256 "$tmp/m.gz" "$asha" "mihomo $ver 归档 ($arch)"; then',
    '  if ! true; then', [SH])
-nc(9, "体检变差也不换回", P,
+nc(9, "体检变差也不换回", KS,
    '  if (( regressed )); then\n    KF_WHY="换核后不如换核前',
    '  if (( 0 )); then\n    KF_WHY="换核后不如换核前', [SH])
 nc(10, "pdg update 不再保留被认的上游内核", P,
    '  if [[ -f "$kf" ]] && kv="$(python3 "$kf" accept --pin "$ver" --bin "$bindir/mihomo" 2>/dev/null)"; then',
    '  if false && kv="$(python3 "$kf" accept --pin "$ver" --bin "$bindir/mihomo" 2>/dev/null)"; then', [SH])
-nc(11, "自动不等发布满 3 天", P,
+nc(11, "自动不等发布满 3 天", KS,
    '  if ! _kf due --published-at "$pub" >/dev/null; then',
    '  if false; then', [SH])
-nc(12, "自动对失败过的版本照样重试", P,
+nc(12, "自动对失败过的版本照样重试", KS,
    '  if _kf last-failed --version "$tag" >/dev/null; then',
    '  if false; then', [SH])
-nc(13, "跟发布下 upgrade 照样去换", P,
+nc(13, "跟发布下 upgrade 照样去换", KS,
    '  if [[ "$mode" != upstream ]]; then\n    echo "现在是「跟发布」',
    '  if false; then\n    echo "现在是「跟发布」', [SH])
 nc(14, "doctor 内容判据在注入钉值时也走跟随分支", C,
@@ -184,18 +185,18 @@ nc(15, "doctor 版本判据不核自报版本等于记录", C,
    "        if fv and fv == got:",
    "        if fv or got:", [PY])
 
-nc(16, "下载失败也记成 fail(自动从此不再试这一版)", P,
+nc(16, "下载失败也记成 fail(自动从此不再试这一版)", KS,
    'arch="$(_kernel_arch)"; bindir="$(_core_bindir)"; KF_WHY=""; KF_KIND=error',
    'arch="$(_kernel_arch)"; bindir="$(_core_bindir)"; KF_WHY=""; KF_KIND=fail', [SH])
-nc(17, "换核前一项 ok 都没有也照换", P,
+nc(17, "换核前一项 ok 都没有也照换", KS,
    '  if ! out="$(_kf baseline "$tmp/h0.json")"; then',
    '  if false; then', [SH])
-nc(18, "revert 留在跟上游(第二天被自动换回)", P,
+nc(18, "revert 留在跟上游(第二天被自动换回)", KS,
    '  if [[ "$mode" == upstream ]]; then\n    if ! _kf set-mode pinned; then',
    '  if false; then\n    if ! _kf set-mode pinned; then', [SH])
-nc(19, "后台任务拿不到锁时不补发通知", P,
-   '[[ " $* " == *" --notify "* ]] && { KF_NOTIFY=1; trap _kernel_exit_notify EXIT; }',
-   '[[ " $* " == *" --notify "* ]] && { KF_NOTIFY=1; }', [SH])
+nc(19, "后台任务拿不到锁时不补发通知", KS,
+   '[[ " $* " == *" --notify "* ]] && { KF_NOTIFY=1; KF_VIA=notify; trap _kernel_exit_notify EXIT; }',
+   '[[ " $* " == *" --notify "* ]] && { KF_NOTIFY=1; KF_VIA=notify; }', [SH])
 nc(20, "doctor 把读不到记录当成没有记录(报不符)", C,
    '    except kernelfollow.KFUnreadable:\n        return "", True',
    '    except kernelfollow.KFUnreadable:\n        return "", False', [PY])
