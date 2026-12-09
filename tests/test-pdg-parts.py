@@ -86,6 +86,10 @@ STEPS = {
     # (只挪不改, 这一步拿它当上一版)。
     "ios": {"extra": "",
             "allow": {"deploy/bot/pdg.sh", "lib/pdg/ios.sh", "lib/modules.sh"}},
+    # 第五段(内核跟随 kernel): 入口不新增代码, 把「pdg kernel: mihomo 内核跟随上游」起到 cmd_kernel 收尾那一整块(含顶层的 KF_* 状态行)
+    # 换成载入块。段外调它的只有入口的 _platform_note / _platform_exit_notify / _platform_notify_run、lan 段, 以及命令分派, 都在运行时才调。
+    "kernel": {"extra": "",
+               "allow": {"deploy/bot/pdg.sh", "lib/pdg/kernel.sh", "lib/modules.sh"}},
 }
 
 # 跨段读常量的登记: (读它的段, 常量名, 定义它的段) → 为什么可以。§4 要求实际存在的跨段依赖恰好就是这几条。

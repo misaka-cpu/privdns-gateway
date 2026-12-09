@@ -61,6 +61,7 @@ lib/pdg/adblock.sh pdg-adblock.sh 644
 lib/pdg/lan.sh pdg-lan.sh 644
 lib/pdg/rescue.sh pdg-rescue.sh 644
 lib/pdg/ios.sh pdg-ios.sh 644
+lib/pdg/kernel.sh pdg-kernel.sh 644
 deploy/bot/pdg-bot.py bot.py 755
 deploy/bot/parse-geosite.py parse-geosite.py 755
 deploy/bot/update-rules.sh update-rules.sh 755
@@ -69,7 +70,8 @@ deploy/bot/healthcheck.py healthcheck.py 755
 deploy/bot/kernelfollow.py kernelfollow.py 755
 deploy/bot/installset.py installset.py 755"
 # installset.py: 安装清单的写与核对(lib/installset.sh 定全集), doctor 的「安装清单」一项 import 它。
-# pdg-adblock.sh / pdg-lan.sh / pdg-rescue.sh / pdg-ios.sh 那四行: pdg.sh 拆出去的段(建议 4; adblock、内网面板 lan、救援平面 rescue、iOS 描述文件 ios)。已安装的 /usr/local/bin/pdg 启动时从
+# pdg-adblock.sh / pdg-lan.sh / pdg-rescue.sh / pdg-ios.sh / pdg-kernel.sh 那五行: pdg.sh 拆出去的段(建议 4; adblock、内网面板 lan、救援平面 rescue、iOS 描述文件 ios、
+# 内核跟随 kernel)。已安装的 /usr/local/bin/pdg 启动时从
 # /opt/pdg-bot/pdg-<段>.sh 载入各段(入口里的 _pdg_part); 644, 只被 source, 从不单独执行。
 # ios 段只在 iOS 上用, 也登记在这份通用清单里: 入口启动时不分平台载入所有段, pdg_entry_parts 也只认这份清单;
 # 放进下面 iOS 专属的清单, Android 上的 pdg 就会因缺段整个停下。
