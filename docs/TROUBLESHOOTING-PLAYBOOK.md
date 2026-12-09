@@ -57,7 +57,7 @@ iOS 靠描述文件的 OnDemand「探测 `:81` 成功才启用 DoT」。
 - 要准确的今日/本月/累计看「总用量(vnstat·网卡真实)」或 `sudo pdg traffic`(vnstat 刚装需跑几分钟才有数)。
 
 ## pdg 报「缺少拆出去的一段」
-- pdg.sh 的一部分拆到了 `/opt/pdg-bot/pdg-<段>.sh`(现在四段: iOS 描述文件 `pdg-ios.sh`、救援平面 `pdg-rescue.sh`、内网面板 `pdg-lan.sh`、去广告 `pdg-adblock.sh`, 按载入顺序; Android 上也装 `pdg-ios.sh`)。缺了它(被删、是空文件、读不了), 除了 `pdg uninstall`
+- pdg.sh 的一部分拆到了 `/opt/pdg-bot/pdg-<段>.sh`(现在五段: iOS 描述文件 `pdg-ios.sh`、救援平面 `pdg-rescue.sh`、内网面板 `pdg-lan.sh`、去广告 `pdg-adblock.sh`、内核跟随 `pdg-kernel.sh`, 按载入顺序; Android 上也装 `pdg-ios.sh`)。缺了它(被删、是空文件、读不了), 除了 `pdg uninstall`
   (它在载入段之前就分派), pdg 的子命令都会在开头停下, 包括 `pdg update`、`pdg rollback`; 覆盖重装也要先跑 `pdg snapshot`, 同样走不通。
 - 在 v1.14.0 上做过非 purge 卸载(`sudo pdg uninstall`)的机器也会报这条: 那一版的非 purge 卸载会删掉段, 留下的又是那一版的 pdg
   (卸载要先载入段)。要接着清掉剩下的配置, 直接跑 `sudo bash /opt/privdns-gateway/uninstall.sh --purge`。
