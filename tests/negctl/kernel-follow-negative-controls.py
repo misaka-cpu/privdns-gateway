@@ -4,6 +4,7 @@
 每条: 精确改坏生产代码一处 → 至少一条**针对性**测试由绿转红 → 逐字节还原并 sha256 校验。
 判据纪律同 6.1c-final-negative-controls.py: 锚点必须恰好命中一次; 改坏后的代码必须仍然
 合法(红灯得来自判据, 不是解析器); 0 条转红一律判无效; 还原走逐字节备份 + sha256。
+开跑前先空测: 没改坏时两支门测试必须全绿, 否则一条都不跑、退出 2(门测试自己起不来时, 每条都会被算成「转红」)。
 
 用法: python3 tests/negctl/kernel-follow-negative-controls.py [起始编号-结束编号]
 """
@@ -133,6 +134,26 @@ K = "deploy/bot/kernelfollow.py"
 P = "deploy/bot/pdg.sh"
 KS = "lib/pdg/kernel.sh"   # pdg.sh 拆出去的内核跟随段(建议 4 第五段); 锚点在 pdg kernel 那一块里的几条改打它
 C = "deploy/bot/checks.py"
+
+
+# 先空测。门测试自己起不来时(比如新克隆里还没有 tests/.bin/mihomo, CLI 那支起步就报「拿不到钉死版 mihomo」),
+# 每条负控都会因为那一行 [FAIL] 被记成「转红」, 整轮看着全有效、其实什么都没验(2026-12-08 栽过一次)。
+def baseline():
+    bad = []
+    for g in (PY, SH):
+        r, c = run_test(g)
+        if r or c:
+            bad.append("%s 红 %d%s" % (os.path.basename(g), r, "(%s)" % c if c else ""))
+    return bad
+
+
+_BASE = baseline()
+if _BASE:
+    print("!! 空测不成立: 没改坏时门测试就不绿 —— %s。负控无从判, 一条都不跑。" % "; ".join(_BASE))
+    restore()
+    shutil.rmtree(BAK, ignore_errors=True)
+    sys.exit(2)
+print("空测: 没改坏时 %s 与 %s 都是绿的" % (os.path.basename(PY), os.path.basename(SH)))
 
 nc(1, "预发布不再被拒", K,
    'if data.get("prerelease") is not False or data.get("draft") is not False:',
