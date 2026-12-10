@@ -2,6 +2,53 @@
 
 本项目按语义化 `v1.x` tag 正式发布;以下按版本/日期记录主要变化,完整提交见 git 历史。
 
+## 2026-12-10 — v1.14.5(pdg.sh 拆出第五段: 内核跟随那一段搬进 `lib/pdg/kernel.sh`)
+
+**`pdg.sh` 按段拆分的第五段: 内核跟随。** 那 306 行原样搬进 `lib/pdg/kernel.sh`, 装成 `/opt/pdg-bot/pdg-kernel.sh`, 入口在原来的位置载入它,
+入口本身少了 302 行(8148 → 7846)。`pdg kernel` 的各个子命令(status、mode、auto、upgrade、revert、tick)行为都没变, 每日定时的自动检查和 Bot「🧬 内核」页调的也还是这几个子命令。
+机制与前四段(v1.14.0 去广告、v1.14.2 内网面板、v1.14.3 救援平面、v1.14.4 iOS 描述文件)相同。
+
+### 怎么升到这一版
+- 已在 v1.14.x: 普通 `pdg update`。升级时先装运行模块(包括新的 `pdg-kernel.sh`)、再装入口, 新入口第一次运行时五段都已在盘上。
+  内核钉值没变(mihomo v1.19.34); 设成跟上游的机器, 装着的上游内核只要不低于钉值, 升级时照旧保留(这段判断在入口里, 这一版没动)。
+  内核跟随的设定(`/etc/privdns-gateway/kernel.json`)升级不改。
+  安装清单多一项(iOS 51 → 52、Android 47 → 48), doctor「安装清单」的程序文件数各 +1(iOS 44 → 45、Android 40 → 41), 升完 `sudo pdg manifest verify` 应是「结论: 一致」。
+- Android 也装这一段, 也用它: 内核跟随两个平台都有, 这一段登记在两个平台共用的运行模块表里。
+- 更早的版本: 升到本版的路径与 v1.14.0 的条目相同。
+- 用分支部署 SOP(`docs/BRANCH-BUNDLE-DEPLOYMENT.md`)的: 第 5 步按 `lib/pdg/*.sh` 装段, 新的 `kernel.sh` 也在里面, 写法不用改。
+
+### 变化
+- 内核跟随那一段(`_kf`、`_kernel_arch`、`_kernel_installed`、`_kernel_install`、`_kernel_note`、`_kernel_exit_notify`、`_kernel_host`、`_kernel_ev`、
+  `_kernel_upgrade`、`_kernel_revert`、`_kernel_tick`、`_kernel_status`、`cmd_kernel` 共 13 个函数, 以及两行顶层状态 `KF_WHY` / `KF_KIND` 与 `KF_NOTIFY` / `KF_NOTIFIED` / `KF_VIA`)
+  从入口原样搬进 `lib/pdg/kernel.sh`。段外调用它们的有入口里切平台时发通知的三个函数(`_platform_note`、`_platform_exit_notify`、`_platform_notify_run`)、
+  内网面板段的 `_lan_renew` 和命令分派, 都在五段载入之后才运行; 段外没人读 `KF_*`。这一段读入口在载入各段之前就设好的 `REPO_DIR` 与 `PDG_CORE_*` 超时, 不读别的段的常量。
+  判定与本机记录仍在 `kernelfollow.py`, 没改。
+- 载入顺序: 内核跟随这一段在入口里排得最靠后, 所以现在是 ios → rescue → lan → adblock → kernel。几段都缺时, 提示报的仍是最先载入的那一段。
+  缺 kernel 段时的修补命令: `sudo install -m644 /opt/privdns-gateway/lib/pdg/kernel.sh /opt/pdg-bot/pdg-kernel.sh`。
+- `pdg uninstall`(及 `pdg rm`)的提前分派还在所有段之前(v1.14.4 挪到 ios 段之前, 这一版没动), 缺 kernel 段时卸载照样走得到。
+- 运行模块表(`lib/modules.sh`)在 ios 那行后面多一行 `lib/pdg/kernel.sh pdg-kernel.sh 644`; 安装、卸载、安装清单都按 `lib/pdg/` 前缀认段, 不用另改。
+  非 purge 卸载那一行「保留: /opt/pdg-bot 下 … —— pdg 命令拆出去的段」现在列出五段(源码推断, 预验没跑非 purge 卸载)。
+- 文档: `docs/TROUBLESHOOTING-PLAYBOOK.md` 缺段那一条按载入顺序列出五段。
+
+### 已知限制与验证边界
+- 本版发布提交自己的标准 CI 与验收结果登记在包外发布记录里, 不写进本条目; 官方取件验证与正式机升级到本文定稿时未取得, 以本版的 Release 为准。
+- 隔离预验(拆分提交上, 一台测试机、只 iOS、本地模型取件源)走过七轮: 全新安装; 切到跟上游 + 自动后手动 `pdg kernel tick` 一次再切回(当时上游最新就是钉值, 走的是「已是最新」那一支);
+  缺 kernel 段时 `pdg status` / `pdg kernel status` 拒绝运行、按提示修补后回到一致; 缺 kernel 段时 `pdg uninstall --purge` 照常卸完;
+  v1.14.4 普通 `pdg update` 上来(kernel 段先于入口落盘, 由采样器直接观测; `pdg kernel status` 前后相同)再升一次; 本版自己回滚失败的升级(入口与五段一起还原);
+  v1.14.4 回滚失败的升级(撤掉它没有的 kernel 段)之后 `--to` 升到本版。发布提交比拆分提交只多本条目。
+- 真的换核(`pdg kernel upgrade` / `revert`, 以及 tick 遇到上游有满 3 天的新稳定版)、`pdg kernel status --online` 与 Bot「🧬 内核」页没在真机上跑。
+  换核与回退由 CI 里的内核跟随测试在拼回的整份上覆盖; kernel-follow 负控(不进 CI)在本机拆分前后各跑一遍, 结果相同。Android 上装这一段只有 CI 里的测试覆盖。
+- 跟上游的机器升级后 `pdg kernel status` 前后相同, 预验只在默认「跟发布」的情形下实测过; 跟上游的情形是源码推断。
+- v1.14.4、v1.14.3 条目里的验证边界与 v1.14.0 条目里的已知限制不变, 后者现在对五段都成立。
+
+### 测试 / CI
+- `test-pdg-parts.py` 登记 kernel 段: 引入它的那一笔相对父提交只搬不改。跨段常量仍只有登记过的那一条(adblock 段读 lan 段的 `ACME_HOME`)。
+- `test-pdg-part-loader.sh` 逐段拿掉的循环是通用的, 不用改就覆盖了缺 kernel 段。
+- 模块计数跟着改(iOS 41 个模块、安装集 52 项, Android 37 个模块): `test-install-txn.py`、`test-invariants.py`、`update_invariants.py`、`test-update-faults.sh`。
+- `tests/negctl/kernel-follow-negative-controls.py`: 锚点在这一段里的 9 支负控改打 `lib/pdg/kernel.sh`, 锚点在 `pdg update` 路径上的 NC10 仍打 `pdg.sh`;
+  NC19 的锚点跟上现在那一行(后来多了 `KF_VIA=notify`, 原锚点已匹配不到); 开始改坏之前先在没改过的代码上跑一次两支门测试, 不全绿就还原文件、退出 2。
+  以前没有这一步, 在缺 `tests/.bin/mihomo` 的新克隆里, 门测试一启动就打一行 [FAIL], 靠它的负控就都像是有效。
+
 ## 2026-12-07 — v1.14.4(pdg.sh 拆出第四段: iOS 描述文件那一段搬进 `lib/pdg/ios.sh`)
 
 **`pdg.sh` 按段拆分的第四段: iOS 描述文件。** 那 957 行原样搬进 `lib/pdg/ios.sh`, 装成 `/opt/pdg-bot/pdg-ios.sh`, 入口在原来的位置载入它,
