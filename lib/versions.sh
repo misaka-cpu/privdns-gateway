@@ -10,7 +10,7 @@
 # 哈希取自上游官方 GitHub Release(信任锚 = 官方发布页),装机/测试时逐字节比对,不符即拒装。
 # ─────────────────────────────────────────────────────────────────────────────
 MOSDNS_VER="v5.3.4"
-MIHOMO_VER="v1.19.34"         # 流量内核: mihomo/clash.meta, sniffer.override-destination 无版本天花板, 活跃维护可更新
+MIHOMO_VER="v1.19.35"         # 流量内核: mihomo/clash.meta, sniffer.override-destination 无版本天花板, 活跃维护可更新
 ZASHBOARD_VER="v3.15.0"       # 观测面板(纯静态前端, 由 external_ui 托管; dist-no-fonts 最小、不依赖 CDN; mihomo 原生 clash 核也可托管)
 
 # ── 内网面板(方案 B)专用: 反代 + 证书签发 ──────────────────────────────────
@@ -43,8 +43,8 @@ declare -A PDG_SHA256=(
   [mosdns-bin-amd64]="5357fbb83c89f0a7acad275b72c33aa70d4c720cb5590525660132b10cee8af9"
   [mosdns-bin-arm64]="5e651992dbec784df43e0e483428319b0f2892f5fadfd4e39a1462a5d62cb495"
   # mihomo(流量内核): 官方 release 的 mihomo-linux-<arch>-<ver>.gz
-  [mihomo-amd64]="223fab877e5795ce780ba39902e5f0b1113c1256ae244a7160f1165e017e9ccc"
-  [mihomo-arm64]="daaf78a6240a282cdfd75bcbf98fe321f6bd52765cc29e79f344191198f0b50f"
+  [mihomo-amd64]="1230ba33f77f9da3a79583a4ebaacf12c4fb61884a4e9f178e96ced3f685f72a"
+  [mihomo-arm64]="c905e5b269be631c0b0335ea23e26693d168f01ffc6bedcd818f6e7fa86fcf94"
   # ── mihomo: **解压后二进制**本身的 SHA256 ─────────────────────────────────
   # 与 mosdns 同一个道理, 而且这里的洞更大: 上面两行钉的是下载归档, 只在"真的下载了"
   # 那条路上起作用 —— 而跳过下载的短路条件曾经是 `pdg_mihomo_is_version`, 它问的是
@@ -66,8 +66,8 @@ declare -A PDG_SHA256=(
   # 关于 asset digest: 上游**没有**独立签名校验文件。GitHub 在 Release API 里给出
   # 服务器侧计算的 sha256 asset digest —— 它是一条**额外的交叉证据**, 与我们自己算的
   # 摘要相互印证; 它不构成独立的签名信任链(同一方既托管文件又给出摘要)。
-  [mihomo-bin-amd64]="0a68807c7c93963bb66d07717fe0f3ac3945b422b525f8a1e19438d278d7ae11"
-  [mihomo-bin-arm64]="022da41e03ce70641a2f50c485b4f69ade8f1c7aeeece2cf1ec45c614a029441"
+  [mihomo-bin-amd64]="0f3f476f9d3ae85bc8f95fe397af7ab822a1c4548a66a2e60d5de176d0c92f4a"
+  [mihomo-bin-arm64]="482a2c247334e892356598d956d492067d100cc7cc874145b0e0c96e4529db13"
   [zashboard]="403b351d3663f5fe65db053cb2f3dc980108d8f86e8c6968d56164d3452592e1"
   # Caddy 官方 release 的 caddy_<ver>_linux_<arch>.tar.gz。
   # 上游发布的校验和文件里是 **SHA-512**, 本项目统一用 SHA-256, 所以这两个值是
