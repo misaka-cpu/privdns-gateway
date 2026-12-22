@@ -81,6 +81,7 @@ def cmd_tls(addr, port, cert, key):
 def tls_over(sock, sni, cafile):
     """在已连上的 socket 上做一次客户端 TLS 握手。返回 (结果, 被关前收到的字节数)。"""
     ctx = ssl.create_default_context(cafile=cafile)
+    ctx.verify_flags |= ssl.VERIFY_X509_STRICT      # 3.13+ 的默认值; 显式打开, 各版本 Python 判得一样
     inc, out = ssl.MemoryBIO(), ssl.MemoryBIO()
     obj = ctx.wrap_bio(inc, out, server_hostname=sni)
     got, deadline = 0, time.monotonic() + 8
@@ -105,6 +106,8 @@ def tls_over(sock, sni, cafile):
                 return "EOF", got
             got += len(chunk)
             inc.write(chunk)
+        except ssl.SSLCertVerificationError as e:   # 带上校验码, 只看类名分不出是哪一条没过
+            return "TLSERR:cert-%s" % e.verify_code, got
         except ssl.SSLError as e:
             return "TLSERR:" + type(e).__name__, got
 

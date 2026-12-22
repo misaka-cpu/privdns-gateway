@@ -142,13 +142,31 @@ table inet pdgpip {
   }
 }
 NFT
+# 证书扩展自己写全, 不靠发行版 openssl.cnf 的默认值: Python 3.13 起客户端默认开 VERIFY_X509_STRICT,
+# CA 没有 keyUsage 就拒(CI 是 3.14, 开发机 3.11 不开)。探针里也显式打开它, 免得只在 CI 上红。
+cat > "$WORK/pki.cnf" <<PKI
+[req]
+distinguished_name = dn
+[dn]
+[ca]
+basicConstraints = critical,CA:TRUE
+keyUsage = critical,keyCertSign,cRLSign
+subjectKeyIdentifier = hash
+[srv]
+basicConstraints = critical,CA:FALSE
+keyUsage = critical,digitalSignature
+extendedKeyUsage = serverAuth
+subjectAltName = DNS:$SNI
+subjectKeyIdentifier = hash
+authorityKeyIdentifier = keyid
+PKI
 if ! ( cd "$WORK" \
   && openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout ca.key -out ca.pem \
-       -days 2 -subj /CN=pip-test-ca \
+       -days 2 -subj /CN=pip-test-ca -config pki.cnf -extensions ca \
   && openssl req -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -keyout srv.key -out srv.csr \
-       -subj "/CN=$SNI" \
-  && printf 'subjectAltName=DNS:%s\n' "$SNI" > srv.ext \
-  && openssl x509 -req -in srv.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 -extfile srv.ext -out srv.pem
+       -subj "/CN=$SNI" -config pki.cnf \
+  && openssl x509 -req -in srv.csr -CA ca.pem -CAkey ca.key -CAcreateserial -days 2 \
+       -extfile pki.cnf -extensions srv -out srv.pem
 ) > "$WORK/openssl.out" 2>&1; then
   bad "造证书失败: $(tail -2 "$WORK/openssl.out" | tr '\n' ' ')"; echo "通过 $pass, 失败 $nfail"; exit 1
 fi
