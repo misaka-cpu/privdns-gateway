@@ -1196,6 +1196,21 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-ruleset-array.py
 
+      # 纯 IP 强制嗅探: 手机代理的连接目的全是网关 IP:443, 嗅探失败攒满 5 次就整片被跳过嗅探 600 秒、
+      # 撞防回环规则被拒。真内核那支在 unshare -Urnm 里搭网关(靠上面「放开非特权用户命名空间」那一步),
+      # 钉死版内核取 tests/.bin/mihomo; 严格模式下缺能力判失败, 不许 SKIP 冒充通过。
+      - name: "纯 IP 强制嗅探 · 渲染器 (force-domain 恒在/保留 provider 排最后/撞名拒绝/用户规则集不动)"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: python3 tests/test-sniff-pure-ip.py
+
+      - name: "纯 IP 强制嗅探 · 存量机器迁移 (旧形态重渲/已有不动/候选不合格现网不动/起不来还原/接在内核迁移后)"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: bash tests/test-migrate-pure-ip-sniff.sh
+
+      - name: "纯 IP 强制嗅探 · 真内核 (6 条静默连接后 TLS 仍通/已带域名不改目标/去掉 force-domain 必红)"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: bash tests/test-sniff-pure-ip-realbin.sh
+
       - name: "渲染判废默认安全 (pdgtx 缺失/损坏/旧版时 str/repr/审计均不含用户值)"
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-render-refusal.py

@@ -3737,6 +3737,87 @@ migrate_mihomo_safepaths(){
   systemctl daemon-reload; systemctl restart mihomo 2>/dev/null || true
 }
 
+# 纯 IP 连接强制嗅探。
+#
+# 现象: 手机上要走代理的 App 整片打不开约 10 分钟, 国内网站照常, 私密 DNS 不报错, 过一阵自己好。
+# 机制(mihomo component/sniffer/dispatcher.go): 嗅探器按**目的 IP:端口**记嗅探失败, 同一个目的
+# 失败超过 5 次就进跳过表, 600 秒内不再嗅探。手机经网关代理的连接是 DNS 劫持过来的, 目的全是
+# 网关自己的 IP:443 —— 只有一个。几条连上就不发数据的连接(App 预连、保活)就能把它记满, 之后
+# **每一条**代理连接都拿不到域名, 落到第一条防回环规则被 REJECT, 日志里还看不见。
+# 修法在渲染器(sb2mihomo: sniffer.force-domain 指向只匹配空 Host 的内联规则集 pdg-pure-ip):
+# 强制嗅探的连接既不查也不写跳过表。
+#
+# 为什么还要迁移: `pdg update` 不重渲 /etc/mihomo/config.yaml —— 它是数据模型的派生物, 只在
+# bot 改分流、切平台、恢复时才重渲。只改渲染器的话, 存量机器要等下次在 bot 里改分流才生效。
+# 判据取"生成物里有没有新形态"(与 migrate_lan_caddy_reender 同理), 不取版本号。
+#
+# 失败必须传出(调用侧 rc=1, 整次更新回滚): 迁移没生效而更新报成功, 断线照旧, 排查时还会被
+# "已经是新版"带偏。候选不合格时现网一字节不动; 换上之后内核起不来就还原旧配置、再重启一次。
+# 内核本来没在跑: 只换文件, 不替用户启动(下次启动时生效)。
+# 测试前缀 $PDG_MIGRATE_ROOT(生产为空)。
+migrate_mihomo_pure_ip_sniff(){
+  local R="${PDG_MIGRATE_ROOT:-}" svc was bak
+  local mc="$R${PDG_MIHOMO_CFG:-/etc/mihomo/config.yaml}"   # 与 _pdg_core_rerender 同一个表达式
+  [[ -f "$mc" ]] || return 0                       # 没有内核配置 → 不适用
+  _pdg_pure_ip_sniff_on "$mc" && return 0          # 已是新形态 → 幂等退出
+  svc="$(_pdg_core_svc)"
+  c_g "  [内核迁移] 纯 IP 连接改为强制嗅探(修手机代理整片断线), 重渲内核配置…"
+  was="$(systemctl is-active "$svc" 2>/dev/null | tr -d '[:space:]')"
+  bak="$mc.pre-pureip.$$"
+  if ! cp -a "$mc" "$bak" 2>/dev/null || ! cmp -s "$mc" "$bak"; then
+    c_y "  [内核迁移] 备份现有内核配置失败(磁盘满?), 中止, 现网未动。"; rm -f "$bak"; return 1
+  fi
+  if ! _pdg_core_rerender "$R" _pdg_pure_ip_cand_ok; then
+    c_y "  [内核迁移] 重渲没成(原因见上一行), 现网内核配置未动。"
+    rm -f "$bak"; return 1
+  fi
+  if [[ "$was" == active ]]; then
+    # 后置确认: 重启 + is-active, 再看几秒没有反复重启(起来又崩)—— 与换核那步同一个判据。
+    if ! _retire_reload_svc "$svc" || ! _core_kernel_stable "$svc"; then
+      c_y "  [内核迁移] 新配置下 $svc 没能起来, 还原旧配置…"
+      if ! mv -f "$bak" "$mc"; then             # 备份是唯一的旧配置, 还原不成就留着
+        c_r "  [内核迁移] 还原旧配置失败, 旧配置留在 $bak。"; return 1
+      fi
+      if _retire_reload_svc "$svc" && _core_kernel_stable "$svc"; then
+        c_y "  [内核迁移] 已还原旧配置, $svc 已用旧配置起来。"
+      else
+        c_r "  [内核迁移] 还原旧配置后 $svc 仍没起来, 请看 journalctl -u $svc。"
+      fi
+      return 1
+    fi
+  else
+    c_y "  [内核迁移] $svc 当前不在运行(${was:-unknown}), 新配置下次启动时生效; 这里不替你启动。"
+  fi
+  rm -f "$bak"
+  c_g "  [内核迁移] 已生效。"
+  return 0
+}
+
+# 迁移的候选自检(_pdg_core_rerender 的 $2): 重渲出来的候选里必须有纯 IP 强制嗅探。没有 = 装着的
+# 渲染器不是新版, 换上去等于白重启一次内核。
+_pdg_pure_ip_cand_ok(){
+  _pdg_pure_ip_sniff_on "$1" && return 0
+  c_y "   渲染出来的候选里没有纯 IP 强制嗅探(渲染器不是新版?), 拒绝安装。"
+  return 1
+}
+
+# 内核配置里有没有纯 IP 强制嗅探(渲染器 sb2mihomo.PURE_IP_PROVIDER, 两边的名字由测试核对一致)。
+# 两样都要在: sniffer.force-domain 引用了它, rule-providers 里也定义了它 —— 只有引用没有定义,
+# mihomo 起不来。渲染器只产出 JSON(JSON 是 YAML 的子集); 解析不了就当没有(交给重渲)。
+_pdg_pure_ip_sniff_on(){
+  python3 -I -c '
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as f:
+        c = json.load(f)
+    ok = ("rule-set:pdg-pure-ip" in ((c.get("sniffer") or {}).get("force-domain") or [])
+          and "pdg-pure-ip" in (c.get("rule-providers") or {}))
+except Exception:
+    ok = False
+sys.exit(0 if ok else 1)
+' "$1" 2>/dev/null
+}
+
 # 老装升级: 确保所有 bot 模块(.py)都部署到 /opt/pdg-bot。修「旧版 cmd_update 安装列表缺新模块
 # (如 sb2mihomo/mitm_*)、首次升级时序滞后漏装」→ 迁移/WLOC 渲染报 ModuleNotFoundError。
 # pdg-bot.py 由主安装装成 bot.py, 此处跳过。幂等。
@@ -5068,7 +5149,8 @@ except iosstate.StateError as e:
   return 0
 }
 
-# 重渲内核配置(撤掉 MITM 路由)。**候选先行 + 同目录原子替换 + 后置确认**。
+# 重渲内核配置: **候选先行 + 同目录原子替换**。WLOC 退役(撤 MITM 路由, _retire_rerender_core)
+# 与纯 IP 强制嗅探迁移(migrate_mihomo_pure_ip_sniff)共用这一份。
 #
 # 三条纪律各有来由:
 #   · 候选先行 —— 第一版是 `bot._render_mihomo_file()`, 它**直接写生产文件**: 渲染出来的
@@ -5076,31 +5158,31 @@ except iosstate.StateError as e:
 #   · **同目录**候选 + rename —— 跨目录 install/cp 不是原子的, 中途断电或磁盘满会留下半截
 #     文件。rename(2) 在同一个文件系统内是原子的: 要么全是新的, 要么全是旧的;
 #   · 后置确认 —— `systemctl restart` 返回 0 不单独算成功。systemd 在某些失败形态下照样
-#     返回 0 而服务落在 failed, 于是"重启成功"与"跑起来了"是两件事。
+#     返回 0 而服务落在 failed, 于是"重启成功"与"跑起来了"是两件事。这一条由**调用方**做
+#     (见 _retire_reload_svc): 要不要重启、重启失败后怎么还原, 两个调用方不一样。
 #
-# 模块路径一律从 $PDG_RETIRE_ROOT 下取, **不回退宿主 /opt**: 回退的后果不是少一行提示,
-# 是测试里读到宿主那一份, 结果与被改的代码无关。
-#
-# 旧配置的备份与恢复**不在这里**做 —— 由调用方登记进事务账本(见 _retire_track_file):
-# 这一步之后还有别的步骤会失败, 只在本函数里自恢复的话, 后面炸了旧配置就回不来了。
-_retire_rerender_core(){
-  local R="${PDG_RETIRE_ROOT:-}"
+# $1 = 根前缀(测试用; 生产为空)。模块路径一律从 $1 下取, **不回退宿主 /opt**: 回退的后果
+# 不是少一行提示, 是测试里读到宿主那一份, 结果与被改的代码无关。
+# $2 = 可选的候选自检函数名, 以候选路径为唯一参数调用; 非 0 = 拒绝安装(原因由它自己说)。
+# 返回非 0 时现网配置一字节未动(替换是最后一步)。旧配置的备份与恢复**不在这里**做。
+_pdg_core_rerender(){
+  local R="${1:-}" check="${2:-}"
   local botdir="$R/opt/pdg-bot"
   local mc="$R${PDG_MIHOMO_CFG:-/etc/mihomo/config.yaml}"
   if [[ ! -f "$botdir/bot.py" ]]; then
-    c_y "   找不到 $botdir/bot.py —— 渲染器不在, 无法撤掉内核里的 MITM 路由。"
+    c_y "   找不到 $botdir/bot.py —— 渲染器不在, 无法重渲内核配置。"
     return 1
   fi
   install -d -m700 "$(dirname "$mc")" 2>/dev/null || true
-  # 候选放**同目录**, 名字带 PID 以免撞车; 无论成败都由这里自己删(它不属于账本)。
-  local _rc_cand="$mc.retire-cand.$$"
+  # 候选放**同目录**, 名字带 PID 以免撞车; 无论成败都由这里自己删(它不属于调用方的备份)。
+  local _rc_cand="$mc.rerender-cand.$$"
   rm -f "$_rc_cand"
-  if ! ( cd "$botdir" && PDG_RETIRE_ROOT="$R" PYTHONPATH="$botdir" python3 -c '
+  if ! ( cd "$botdir" && PDG_RENDER_ROOT="$R" PYTHONPATH="$botdir" python3 -c '
 import os, sys
 sys.path.insert(0, os.getcwd())
 import bot
 # 测试前缀。生产为空 ⇒ 下面这一圈是恒等变换。
-R = os.environ.get("PDG_RETIRE_ROOT", "")
+R = os.environ.get("PDG_RENDER_ROOT", "")
 if R:
     for _n in ("SB", "MIHOMO_DIR", "MIHOMO_CFG", "LAN_TABLE_FILE", "RS_META",
                "MITM_CONFIG", "IOS_META", "IOS_ART_DIR"):
@@ -5118,9 +5200,7 @@ sys.stdout.buffer.write(data)
   fi
   rm -f "$_rc_cand.err"
   [[ -s "$_rc_cand" ]] || { c_y "   渲染出来是空的, 拒绝安装。"; rm -f "$_rc_cand"; return 1; }
-  # 自证: 候选里不许还有 MITM-OUT。渲染器已经不产生它了, 这一条防的是"改了别处、漏改渲染器"。
-  if grep -q 'MITM-OUT' "$_rc_cand"; then
-    c_y "   渲染出来的候选里仍有 MITM-OUT —— 渲染器没有真的撤掉那条路由, 拒绝安装。"
+  if [[ -n "$check" ]] && ! "$check" "$_rc_cand"; then
     rm -f "$_rc_cand"; return 1
   fi
   if command -v mihomo >/dev/null 2>&1; then
@@ -5140,6 +5220,26 @@ sys.stdout.buffer.write(data)
   if ! mv -f "$_rc_cand" "$mc"; then
     c_y "   原子替换内核配置失败。"; rm -f "$_rc_cand"; return 1
   fi
+  return 0
+}
+
+# 退役专用的候选自检: 候选里不许还有 MITM-OUT。渲染器已经不产生它了, 这一条防的是
+# "改了别处、漏改渲染器"。
+_retire_cand_no_mitm(){
+  if grep -q 'MITM-OUT' "$1"; then
+    c_y "   渲染出来的候选里仍有 MITM-OUT —— 渲染器没有真的撤掉那条路由, 拒绝安装。"
+    return 1
+  fi
+  return 0
+}
+
+# 退役: 重渲内核配置(撤掉 MITM 路由)。共用部分见 _pdg_core_rerender(模块路径从
+# $PDG_RETIRE_ROOT 下取); 这里加退役专用的候选自检与后置确认。
+#
+# 旧配置的备份与恢复**不在这里**做 —— 由调用方登记进事务账本(见 _retire_track_file):
+# 这一步之后还有别的步骤会失败, 只在本函数里自恢复的话, 后面炸了旧配置就回不来了。
+_retire_rerender_core(){
+  _pdg_core_rerender "${PDG_RETIRE_ROOT:-}" _retire_cand_no_mitm || return 1
   # 后置确认: 重启 + is-active。返回 0 不单独算数。
   if ! _retire_reload_svc "$(_pdg_core_svc)"; then
     c_y "   撤掉 MITM 路由后 $(_pdg_core_svc) 没能带着新配置起来。"
@@ -6373,6 +6473,9 @@ run_all_migrations(){
   # 唯一"失败必须传出"的迁移 —— 失败即让 __migrate 返回非0,
   # cmd_update 据此回滚到更新前快照(其余迁移都是幂等自愈, 失败 best-effort 吞掉不挡后续)。
   migrate_drop_singbox || rc=1
+  # 纯 IP 强制嗅探: 重渲内核配置。排在内核迁移之后 —— 刚从 sing-box 迁过来的机器已经用新渲染器
+  # 渲过, 这里判到新形态就空转。失败必须传出(见函数说明)。
+  migrate_mihomo_pure_ip_sniff || rc=1
   migrate_lan_caddy_reender || true   # 存量机器的反代配置跟上生成器(失败不拖垮更新)
   migrate_lan_cert_timer || true      # 存量机器补上面板证书的续期定时器(失败不拖垮更新, doctor 会报)
   # 安装清单排在最后, 且只在前面全部成功时写: 迁移失败的这一次会被回滚, 不该先留下一份

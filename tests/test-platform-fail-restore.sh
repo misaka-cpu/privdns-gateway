@@ -291,6 +291,8 @@ run_platform(){   # $1=目标平台 $2=fail|nofail $3=场景目录 [$4=被测 pd
       _fnN "$src" "$_rf"
     done
     _fnN "$src" _retire_svc_stopped; _fnN "$src" _retire_core_has_mitm
+    # _retire_rerender_core 的共用部分(候选先行 + mihomo -t + 同目录原子替换)拆在这里, 不带 _retire_ 前缀。
+    _fnN "$src" _pdg_core_rerender
     _fnN "$src" migrate_wloc_retire
     _fnN "$src" run_all_migrations
     _fnN "$src" _plat_purge_retired; _fnN "$src" _plat_deploy_ios; _fnN "$src" migrate_android_cleanup

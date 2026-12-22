@@ -197,8 +197,17 @@ ANCHOR_MODEL = {"log": {"level": "warn"}, "inbounds": [], "outbounds": BASE_OUT,
 cfg_a, _m = sb2mihomo.singbox_to_mihomo(ANCHOR_MODEL, redir_port=7893, rulesets=RULESETS)
 sha = hashlib.sha256(json.dumps(cfg_a, ensure_ascii=False, sort_keys=True,
                                 indent=2).encode()).hexdigest()
-eq("字符串路径渲染结果的字节摘要(改动前后必须一致)",
-   sha, "49965d7cf43cbbb87916d82923cac7964cff2d77afe3f85dd052e0b0c60e1ed2")
+# 纯 IP 强制嗅探(sniffer.force-domain + 保留 provider)是之后一次有意的渲染改动, 字符串路径的
+# 产出因此多了这两处。旧锚点保留: 去掉这两处必须逐字节回到它(两处之外没有变化); 新锚点另记。
+_c = json.loads(json.dumps(cfg_a))
+assert _c["sniffer"].pop("force-domain") == ["rule-set:pdg-pure-ip"]
+assert _c["rule-providers"].pop("pdg-pure-ip") == {
+    "type": "inline", "behavior": "classical", "payload": ["DOMAIN-REGEX,^$"]}
+eq("字符串路径渲染结果去掉纯 IP 强制嗅探两处后的字节摘要(数组支持改动前后必须一致)",
+   hashlib.sha256(json.dumps(_c, ensure_ascii=False, sort_keys=True, indent=2).encode()).hexdigest(),
+   "49965d7cf43cbbb87916d82923cac7964cff2d77afe3f85dd052e0b0c60e1ed2")
+eq("字符串路径渲染结果的字节摘要(含纯 IP 强制嗅探)",
+   sha, "224d55bb7f043ab2e66e0f479d575875cd316d31b1b1658f644ffe0887dc6149")
 
 print("─" * 40)
 print("通过 %d, 失败 %d" % (PASS[0], FAIL[0]))

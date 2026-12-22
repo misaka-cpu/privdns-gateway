@@ -411,6 +411,24 @@ def _mixed_listeners(sb, direct_tags):
     return listeners, in_rules
 
 
+# ── 纯 IP 连接一律强制嗅探(防「嗅探跳过 600 秒 → 反自环 REJECT」)──────────────────
+# mihomo 按**目标 地址:端口**记嗅探失败(dispatcher.go 的 skipList, 128 项、600 秒): 同一目标失败
+# 6 次, 之后 600 秒内这个目标不再嗅探。本网关的形态恰好把它放大成全局故障 —— 手机所有分流连接
+# 的目标都是同一个 网关地址:443(劫持域名都解析到网关), 不嗅探就拿不到 SNI, 目标仍是网关自己,
+# 撞上规则第一条 `IP-CIDR,<网关>/32,REJECT,no-resolve`(反自环)被立刻关掉, 而且 warning 级日志
+# 一行都没有。于是手机上 6 条「连上后 1 秒内没发数据」的连接(弱网下 ClientHello 迟到、应用预连接)
+# 就能让**所有**需要分流的 App 断约 10 分钟。v1.19.35 只豁免了「没发字节就关掉」那一种。
+#
+# force-domain 命中的连接既不查也不记这份失败计数(v1.19.34 / v1.19.35 的 forceSniffer)。
+# 分流连接是纯 IP 的, Host 为空; 而 force-domain 的通配写法都匹配不到空 Host(v1.19.35 实测:
+# `+` / `+.` / `.` / 空串直接拒绝启动, `*` 能启动但匹配不到空串), 只能借内联 classical 规则集:
+# `DOMAIN-REGEX,^$` 只匹配空 Host, 已带域名的连接(tg-proxy 入站的 CONNECT 等)行为不变。
+# 代价: mihomo 每次启动多打一行 warning(classical 规则集在这里只看域名规则), 是预期的。
+# 保留名带连字符, bot 生成的规则集名是 rs_<8 位十六进制>, 撞不上; 真撞上就拒绝渲染, 不静默覆盖。
+PURE_IP_PROVIDER = "pdg-pure-ip"
+PURE_IP_PAYLOAD = ["DOMAIN-REGEX,^$"]
+
+
 def singbox_to_mihomo(sb, *, redir_port=7893, controller="127.0.0.1:9090",
                       secret=None, external_ui=None, external_ui_url=None,
                       tls_ports=None, http_ports=None, rulesets=None,
@@ -503,6 +521,7 @@ def singbox_to_mihomo(sb, *, redir_port=7893, controller="127.0.0.1:9090",
             "override-destination": True,
             "force-dns-mapping": True,
             "parse-pure-ip": True,
+            "force-domain": ["rule-set:" + PURE_IP_PROVIDER],
             "sniff": {
                 "TLS": {"ports": tls_ports},
                 "HTTP": {"ports": http_ports},
@@ -524,6 +543,9 @@ def singbox_to_mihomo(sb, *, redir_port=7893, controller="127.0.0.1:9090",
         cfg["external-ui"] = external_ui
     if external_ui_url:
         cfg["external-ui-url"] = external_ui_url
+    if rulesets and PURE_IP_PROVIDER in rulesets:
+        raise ValueError("规则集名 %s 是保留名(纯 IP 强制嗅探用), 换个名字" % PURE_IP_PROVIDER)
+    cfg["rule-providers"] = {}
     if rulesets:
         _ext = {"text": "txt", "yaml": "yaml", "mrs": "mrs"}
         cfg["rule-providers"] = {
@@ -534,6 +556,9 @@ def singbox_to_mihomo(sb, *, redir_port=7893, controller="127.0.0.1:9090",
                    "interval": 86400}
             for name, rs in rulesets.items()
         }
+    # 放在用户规则集之后: 遍历 rule-providers 取「第一个」的调用方拿到的仍是用户的。
+    cfg["rule-providers"][PURE_IP_PROVIDER] = {"type": "inline", "behavior": "classical",
+                                               "payload": list(PURE_IP_PAYLOAD)}
     cfg["rules"] = rules
 
     meta = {"dropped": dropped, "unknown_proxies": unknown}

@@ -186,6 +186,32 @@ BASE_MODEL = {
 }
 
 
+# 纯 IP 强制嗅探的保留 provider: sb2mihomo 恒加在 rule-providers 末尾, 与用户规则集无关。
+# 按"用户规则集"比对名单 / behavior 时把它单列出去; 它本身另有断言(见下)。写死字面量, 不取模块常量。
+PURE_IP = "pdg-pure-ip"
+PURE_IP_PROVIDER = {"type": "inline", "behavior": "classical", "payload": ["DOMAIN-REGEX,^$"]}
+
+
+def user_providers(cfg):
+    return {k: v for k, v in (cfg.get("rule-providers") or {}).items() if k != PURE_IP}
+
+
+def strip_pure_ip(data):
+    """把渲染产物里纯 IP 强制嗅探的两处去掉, 按渲染器同样的写法重新序列化。
+
+    两处之外渲染没有别的变化 ⇔ 结果逐字节等于改动前的锚点。两处的形态不对就抛异常(不静默跳过)。"""
+    c = json.loads(data.decode("utf-8"))
+    sn = c["sniffer"]
+    assert sn.get("force-domain") == ["rule-set:" + PURE_IP], sn.get("force-domain")
+    del sn["force-domain"]
+    rp = c["rule-providers"]
+    assert list(rp)[-1] == PURE_IP and rp[PURE_IP] == PURE_IP_PROVIDER, list(rp)
+    del rp[PURE_IP]
+    if not rp:                      # 改动前: 没有规则集就没有 rule-providers 这一节
+        del c["rule-providers"]
+    return json.dumps(c, ensure_ascii=False, indent=2).encode("utf-8")
+
+
 def render(model, meta=None, platform="android"):
     """固定所有环境输入后渲染 —— 结果必须只由入参决定(不受本机 /etc 影响)。"""
     _p = bot._platform
@@ -210,12 +236,21 @@ else:
 data_b, meta_b = render(BASE_MODEL, meta=META)
 SHA_WITH_RS = hashlib.sha256(data_b).hexdigest()
 cfg_b = json.loads(data_b.decode("utf-8"))
-eq("渲染: rule-providers 名单与 _mihomo_rulesets 一致",
-   sorted(cfg_b.get("rule-providers") or {}), sorted(EXPECT_RULESETS))
-eq("渲染: 每个 provider 的 behavior/format 逐条一致",
+eq("渲染: rule-providers 名单(除保留的纯 IP 强制嗅探)与 _mihomo_rulesets 一致",
+   sorted(user_providers(cfg_b)), sorted(EXPECT_RULESETS))
+eq("渲染: 每个用户 provider 的 behavior/format 逐条一致",
    {k: {"behavior": v.get("behavior"), "format": v.get("format")}
-    for k, v in (cfg_b.get("rule-providers") or {}).items()},
+    for k, v in user_providers(cfg_b).items()},
    {k: {"behavior": v["behavior"], "format": v["format"]} for k, v in EXPECT_RULESETS.items()})
+
+eq("渲染: 保留的纯 IP 强制嗅探 provider 排在最后, 内联 classical、只匹配空 Host",
+   (list(cfg_b["rule-providers"])[-1], cfg_b["rule-providers"][PURE_IP]), (PURE_IP, PURE_IP_PROVIDER))
+eq("渲染: sniffer.force-domain 只指向保留 provider",
+   (cfg_b.get("sniffer") or {}).get("force-domain"), ["rule-set:" + PURE_IP])
+cfg_a = json.loads(data_a.decode("utf-8"))
+eq("渲染: 没有规则集时也有保留 provider(且只有它)、也有 force-domain",
+   (sorted(cfg_a.get("rule-providers") or {}), (cfg_a.get("sniffer") or {}).get("force-domain")),
+   ([PURE_IP], ["rule-set:" + PURE_IP]))
 
 # iOS 与 Android 的渲染必须不同(tls_ports 差异) —— 平台入参是真的在起作用
 if hashlib.sha256(render(BASE_MODEL, meta={}, platform="ios")[0]).hexdigest() != SHA_NO_RS:
@@ -263,7 +298,7 @@ staged = {"model": json.dumps(BASE_MODEL).encode(),
           "rs_meta": json.dumps({"rs_yaml": META["rs_yaml"]}).encode()}
 cfg_staged = json.loads(bot._mihomo_derive(staged).decode("utf-8"))
 eq("deriver: 候选 rs_meta 优先于现网 RS_META",
-   sorted(cfg_staged.get("rule-providers") or {}), ["rs_yaml"])
+   sorted(user_providers(cfg_staged)), ["rs_yaml"])
 
 # 凭据不得进入渲染产物之外的任何地方(渲染产物里出口密码是必需的, 但 meta 不该带)
 if "PW-SENTINEL" not in json.dumps(meta_b or {}) and "PW-SENTINEL" not in json.dumps(meta_a or {}):
@@ -275,10 +310,20 @@ else:
 # 搬迁前实现的真实产出摘要, 写死在这里。搬完之后这两条必须**原样通过** —— 那就是"行为没变"
 # 的证据。若将来 sb2mihomo 本身有意改了渲染, 这里会红, 那时应当**先确认改动是有意的**再
 # 重新取基线, 而不是顺手把期望值改掉。
+#
+# 纯 IP 强制嗅探(sniffer.force-domain + 末尾的保留 provider)是一次有意的渲染改动。改动前的两个
+# 锚点没有丢: 新产物去掉这两处、按渲染器同样的写法重新序列化, 必须逐字节回到它们 —— 这就是
+# "除这两处之外渲染一个字节都没变"的证据; 新锚点只在这两条成立之后才有意义。
 print()
 print("── 6. 逐字节锚点 ──")
-ANCHOR_NO_RS = "1343b7b40df2e6d495fe88ef0295d424d67ae60bd61bf00c0e1489c678646af9"
-ANCHOR_WITH_RS = "bbb893af2d402378d4273cee606ca2fe06d17e5125b69c41e3ab3e995896476f"
+ANCHOR_NO_RS_PRE_PURE_IP = "1343b7b40df2e6d495fe88ef0295d424d67ae60bd61bf00c0e1489c678646af9"
+ANCHOR_WITH_RS_PRE_PURE_IP = "bbb893af2d402378d4273cee606ca2fe06d17e5125b69c41e3ab3e995896476f"
+eq("锚点: 去掉纯 IP 强制嗅探两处后, 无规则集渲染回到改动前的字节",
+   hashlib.sha256(strip_pure_ip(data_a)).hexdigest(), ANCHOR_NO_RS_PRE_PURE_IP)
+eq("锚点: 去掉纯 IP 强制嗅探两处后, 带全套规则集渲染回到改动前的字节",
+   hashlib.sha256(strip_pure_ip(data_b)).hexdigest(), ANCHOR_WITH_RS_PRE_PURE_IP)
+ANCHOR_NO_RS = "c30a1e6e4db9b2c901d10e3211cbc0fa5fb42bc356d0f8ffc047e7ee044a5819"
+ANCHOR_WITH_RS = "b631ed8df78dad47e491f8c94825da1b94c4b3668b6bb8fa8726b7c0c1973edd"
 eq("锚点: 无规则集渲染的字节摘要", SHA_NO_RS, ANCHOR_NO_RS)
 eq("锚点: 带全套规则集渲染的字节摘要", SHA_WITH_RS, ANCHOR_WITH_RS)
 

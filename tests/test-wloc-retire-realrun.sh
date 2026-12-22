@@ -59,6 +59,7 @@ for _fn in _retire_svc_stopped _retire_core_has_mitm _retire_undo_push _retire_u
            _retire_track_file _retire_restore_file _retire_reload_svc _retire_track_svc \
            _retire_enable_supported _retire_restore_svc _retire_cleanup _retire_fail \
            _retire_report_ca _retire_rerender_core _retire_ios_schema \
+           _pdg_core_rerender _retire_cand_no_mitm \
            \
            migrate_wloc_retire _retire_disable_wloc_json _retire_ca_report; do
   eval "$(sed -n "/^$_fn(){/,/^}/p" "$(bash "$ROOT/tests/pdg-source-lib.sh" path "$ROOT")")"

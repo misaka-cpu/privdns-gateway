@@ -54,11 +54,13 @@ if [[ -n "$BASE" && -f "$BASE" ]]; then
   # 时选了"放宽 A1 这一行"。只认这一行原样(可带行尾注释), 不认任何变体。
   # 2026-11-19 按裁决再精确放宽**一处**新增: `(( rc == 0 )) && { migrate_install_manifest || true; }`
   # (安装清单, 只在前面全部迁移成功时写, 写不成不拖垮更新)。用户同样选了"放宽 A1 这一行"。只认这一行原样。
+  # 2026-12-22 按裁决再精确放宽**一处**新增: `migrate_mihomo_pure_ip_sniff || rc=1`(存量机器重渲内核配置,
+  # 让纯 IP 连接强制嗅探; 失败要传出去, 由更新流程回滚)。用户同样选了"放宽 A1 这一行"。只认这一行原样, 行尾注释也不认。
   _delok="$(grep '^<' "$_d" | grep -cE '^< +migrate_platform_marker \|\| true( |$)|^< +migrate_nft_extra \|\| true$' || true)"
-  _addok="$(grep '^>' "$_d" | grep -cE '_retire_precheck \|\| return 1|^> *#|^> +migrate_platform_marker \|\| \{ \[\[ \$\? == 2 \]\] && \{ c_r .*; return 1; \}; \}$|^> +migrate_nft_extra \|\| \{ \[\[ \$\? == 3 \]\] && rc=1; \}$|^> +migrate_lan_cert_timer \|\| true( +#.*)?$|^> +\(\( rc == 0 \)\) && \{ migrate_install_manifest \|\| true; \}$' || true)"
+  _addok="$(grep '^>' "$_d" | grep -cE '_retire_precheck \|\| return 1|^> *#|^> +migrate_platform_marker \|\| \{ \[\[ \$\? == 2 \]\] && \{ c_r .*; return 1; \}; \}$|^> +migrate_nft_extra \|\| \{ \[\[ \$\? == 3 \]\] && rc=1; \}$|^> +migrate_lan_cert_timer \|\| true( +#.*)?$|^> +\(\( rc == 0 \)\) && \{ migrate_install_manifest \|\| true; \}$|^> +migrate_mihomo_pure_ip_sniff \|\| rc=1$' || true)"
   if [[ "${_del:-0}" == "${_delok:-0}" && "${_del:-0}" -le 2 && "${_add:-0}" == "${_addok:-0}" && "${_add:-0}" -ge 1 ]] \
      && grep -q '_retire_precheck || return 1' "$_d"; then
-    ok "A1: run_all_migrations 相对基线只多那一处有条件前置, 只把标记迁移那一句换成「平台观测失败才停链」、自定义放行那一句换成「只把返回 3 记进失败」、多一句面板证书续期定时器的迁移、多一句只在全部成功时写的安装清单(新增 ${_add} / 删除 ${_del})"
+    ok "A1: run_all_migrations 相对基线只多那一处有条件前置, 只把标记迁移那一句换成「平台观测失败才停链」、自定义放行那一句换成「只把返回 3 记进失败」、多一句面板证书续期定时器的迁移、多一句只在全部成功时写的安装清单、多一句失败会传出的纯 IP 强制嗅探迁移(新增 ${_add} / 删除 ${_del})"
   else
     bad "A1: run_all_migrations 的改动超出批准范围(新增 ${_add:-?} / 其中合规 ${_addok:-?} / 删除 ${_del:-?} / 其中合规 ${_delok:-?})"
     head -14 "$_d"
