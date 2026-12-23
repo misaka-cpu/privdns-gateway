@@ -10,6 +10,9 @@
 #   · systemd: systemctl 桩(与 test-mihomo-real-swap.sh 同一套);
 #   · journal: logger 桩, 把 _pdg_event 打出的机读事件(docs/events.md)逐行记进 event.log。
 #
+# 换上之前的「手机代理那种连接」检查(kernelfollow.phonecheck)**不打桩**: 真内核在真的隔离网络里跑,
+# 现网配置用产品渲染器渲出来的那份(PDG_MIHOMO_CFG)。检查本身分不分得出好坏见 test-kernel-phonecheck-realbin.py。
+#
 # 断言的是落盘结果, 不是输出文案: 内核文件的摘要、本机记录的字段、通知日志、取件次数。
 # 每一格先确认夹具真的执行过(函数抽得到、shim 真被调用), 再谈"没动"。
 # ─────────────────────────────────────────────────────────────────────────────
@@ -35,6 +38,12 @@ fi
 MARCH=amd64
 [[ "$(dpkg --print-architecture 2>/dev/null || echo amd64)" == amd64 ]] \
   || { echo "[SKIP] 本支只在 amd64 上跑(夹具用的是 amd64 真内核)"; exit 0; }
+if ! unshare -U -r --net --pid --fork --kill-child -- true 2>/dev/null; then
+  if [[ -n "${PDG_TEST_STRICT:-}${CI:-}" ]]; then
+    bad "建不出用户 + 网络命名空间(换核前的检查要用) —— 严格模式下这是失败, 不是跳过"; finish
+  fi
+  echo "[SKIP] 建不出用户 + 网络命名空间(换核前的检查要用) —— 这是未验, 不是通过"; exit 0
+fi
 PIN="$MIHOMO_VER"; PIN_BIN="${PDG_SHA256[mihomo-bin-$MARCH]:-}"
 [[ "$(sha256sum "$REAL" | cut -d' ' -f1)" == "$PIN_BIN" ]] \
   && ok "前提: tests/.bin/mihomo 就是钉死版 $PIN" \
@@ -86,6 +95,21 @@ external-controller: ''
 rules:
   - MATCH,DIRECT
 Y
+
+# 现网配置: 产品渲染器原样渲出来的(good), 与只去掉 force-domain 的(nofix)。
+python3 -I -B - "$ROOT" "$WORK" <<'PY' && ok "前提: 现网配置由产品渲染器渲出(good / nofix 各一份)" || { bad "渲不出现网配置"; finish; }
+import json, os, sys
+root, work = sys.argv[1:3]
+sys.path.insert(0, os.path.join(root, "deploy", "bot"))
+import sb2mihomo
+with open(os.path.join(root, "deploy", "singbox", "config.json.tmpl"), encoding="utf-8") as f:
+    c, _meta = sb2mihomo.singbox_to_mihomo(json.loads(f.read().replace("__SERVER_IP__", "203.0.113.9")), redir_port=7893)
+for name in ("good", "nofix"):
+    with open(os.path.join(work, name + ".json"), "x", encoding="utf-8") as f:
+        json.dump(c, f)
+    c["sniffer"].pop("force-domain", None)
+PY
+LIVE="$WORK/good.json"
 
 # 下载物: 真 mihomo 重新 gzip。钉值那一格的归档摘要随之算出, 注入夹具 versions.sh; 二进制钉值用真的。
 gzip -nc "$REAL" > "$SRV/mihomo-linux-amd64-$PIN.gz"
@@ -144,7 +168,7 @@ has_ev(){ local l t hit; [[ -f "$WORK/event.log" ]] || return 1
   while IFS= read -r l; do hit=1; for t in "$@"; do [[ " $l " == *" $t "* ]] || { hit=0; break; }; done
     (( hit )) && return 0; done < "$WORK/event.log"; return 1; }
 n_ev(){ grep -c -F -- "$1" "$WORK/event.log" 2>/dev/null || true; }
-run(){ env REPO_DIR="$WORK/repo" PDG_CORE_BINDIR="$BIN" bash -c "source '$WORK/h.sh'; [[ \$HARNESS_OK == 1 ]] || exit 99; $*" \
+run(){ env REPO_DIR="$WORK/repo" PDG_CORE_BINDIR="$BIN" PDG_MIHOMO_CFG="$LIVE" ${PRE:-} bash -c "source '$WORK/h.sh'; [[ \$HARNESS_OK == 1 ]] || exit 99; $*" \
          > "$WORK/out" 2>&1; echo $?; }
 n_of(){ cat "$WORK/$1.n" 2>/dev/null || echo 0; }
 binsha(){ sha256sum "$BIN/mihomo" | cut -d' ' -f1; }
@@ -174,6 +198,7 @@ grep -q "https://github.com/MetaCubeX/mihomo/releases/download/$PIN/mihomo-linux
   && ok "取件 URL 由 tag 拼出, 指向官方 Release" || bad "取件 URL 不对: $(cat "$WORK/curl.log" 2>/dev/null)"
 grep -q '✅' "$WORK/notify.log" 2>/dev/null && ok "--notify 发了成功通知" || bad "没发成功通知"
 ls "$BIN"/.mihomo.pdg-prev.* >/dev/null 2>&1 && bad "旧核备份没清掉" || ok "成功后旧核备份已清"
+grep -q "手机代理那种连接: 新内核过得了" "$WORK/out" && ok "换上之前试过手机代理那种连接, 过了才换" || bad "没跑手机代理那种连接的检查"
 [[ "$(n_ev event=kernel.switch)" == 1 ]] && has_ev event=kernel.switch result=ok via=cli "to=$PIN" \
   && ok "事件: 恰好一行 kernel.switch result=ok to=$PIN" || bad "换核成功的事件不对: $(cat "$WORK/event.log" 2>/dev/null)"
 
@@ -234,6 +259,59 @@ has_ev event=kernel.switch result=fail && grep -q 'why=换核后不如换核前'
   && ok "事件: 体检变差 → result=fail" || bad "体检变差的事件不对: $(cat "$WORK/event.log" 2>/dev/null)"
 
 echo
+echo "══ 5b. 新内核过不了手机代理那种连接、现在这份过得了 → 不换, 记 fail, 自动不再试 ══"
+# 现在这份 = 真内核外面套一层, 自己把 force-domain 补上; 现网配置用没有修复的那份 → 新的不过、旧的过
+fresh; LIVE="$WORK/nofix.json"; state upstream true; health_seq "$HOK" "$HOK"
+release "$PIN" "$GZ_SHA" false "$(date -u -d '-5 days' +%FT%TZ)"
+cat > "$BIN/mihomo" <<PY
+#!/usr/bin/env python3
+import json, os, sys
+a = sys.argv[1:]
+if a[:1] == ["-v"]:
+    print("Mihomo Meta $OLDV linux amd64"); sys.exit(0)
+i = a.index("-f") + 1
+c = json.load(open(a[i]))
+c["sniffer"]["force-domain"] = ["rule-set:z"]
+c["rule-providers"] = {"z": {"type": "inline", "behavior": "classical", "payload": ["DOMAIN-REGEX,^\$"]}}
+a[i] += ".m"
+with open(a[i], "w") as f:
+    json.dump(c, f)
+os.execv("$REAL", ["mihomo"] + a)
+PY
+chmod 755 "$BIN/mihomo"; OLD="$(binsha)"; rm -f "$WORK/cfgchk.log"
+rc="$(run _kernel_upgrade "$PIN" --notify)"
+[[ "$rc" == 1 && "$(binsha)" == "$OLD" && -z "$(field current.version)" ]] && ok "不换: rc=1, 现有内核逐字节不变, 没有记录" \
+  || { bad "过不了却换了, 或 rc 不对(rc=$rc)"; sed -n '1,20p' "$WORK/out"; }
+[[ "$(n_of health)" == 0 && ! -e "$WORK/cfgchk.log" ]] && ok "停在碰现网之前(体检、配置校验、重启都没走到)" || bad "过不了却继续往下走了"
+[[ "$(field last.result)" == fail ]] && ok "记为 fail(这一版的问题)" || bad "last 记成了 $(field last.result)"
+grep -q '❌.*不发数据的连接之后, 手机代理那种连接就不通了' "$WORK/notify.log" 2>/dev/null && ok "通知里说清了原因" || bad "通知不对: $(cat "$WORK/notify.log" 2>/dev/null)"
+has_ev event=kernel.switch result=fail "to=$PIN" && ok "事件: result=fail" || bad "事件不对: $(cat "$WORK/event.log" 2>/dev/null)"
+rm -f "$WORK/curl.log"
+rc="$(run _kernel_tick)"
+[[ "$rc" == 0 && ! -e "$WORK/curl.log" ]] && has_ev event=kernel.tick result=held && ok "第二天的自动检查 → held, 不再取件" || bad "过不了的版本又被自动试了"
+
+echo
+echo "══ 5c. 这项检查没做成 / 分不清是谁的问题 → 不换, 记 error, 不当成通过 ══"
+fresh; OLD="$(mkold)"; state upstream true; health_seq "$HOK" "$HOK"
+release "$PIN" "$GZ_SHA" false "$(date -u -d '-5 days' +%FT%TZ)"
+rc="$(run _kernel_upgrade "$PIN" --notify)"
+[[ "$rc" == 1 && "$(binsha)" == "$OLD" && "$(field last.result)" == error && "$(n_of health)" == 0 ]] && grep -q 分不清 "$WORK/out" \
+  && ok "新旧都过不了 → 不换, 记为 error" || bad "新旧都过不了时处理不对(rc=$rc, last=$(field last.result))"
+grep -q '❌.*检查没做成' "$WORK/notify.log" 2>/dev/null && ok "通知说的是检查没做成" || bad "通知不对: $(cat "$WORK/notify.log" 2>/dev/null)"
+has_ev event=kernel.switch result=error && ok "事件: result=error" || bad "没有 error 事件"
+LIVE="$WORK/good.json"
+rc="$(run _kernel_tick)"
+[[ "$rc" == 0 && "$(binsha)" == "$PIN_BIN" ]] && ok "现网配置好了之后, 下一次自动照常换上(没被一次 error 卡住)" || bad "被一次 error 卡住了(rc=$rc)"
+fresh; OLD="$(mkold)"; state upstream false; release "$PIN" "$GZ_SHA"; health_seq "$HOK" "$HOK"
+printf '#!/bin/sh\necho 0 > /proc/sys/user/max_net_namespaces || exit 98\nexec "$@"\n' > "$WORK/nonet"; chmod 755 "$WORK/nonet"
+rc="$(PRE="unshare -U -r $WORK/nonet"; run _kernel_upgrade)"
+[[ "$rc" == 1 && "$(binsha)" == "$OLD" && "$(field last.result)" == error ]] && grep -q '检查没做成: 建不出隔离的网络环境' "$WORK/out" \
+  && ok "建不出隔离环境 → 不换, 记为 error" || { bad "建不出隔离环境时处理不对(rc=$rc, last=$(field last.result))"; sed -n '1,20p' "$WORK/out"; }
+fresh; OLD="$(mkold)"; state upstream false; release "$PIN" "$GZ_SHA"; health_seq "$HOK" "$HOK"
+rc="$(LIVE="$WORK/nope.json"; run _kernel_upgrade)"
+[[ "$rc" == 1 && "$(binsha)" == "$OLD" && "$(field last.result)" == error ]] && ok "现网配置读不出 → 不换, 记为 error" || bad "现网配置读不出却继续了(rc=$rc)"
+
+echo
 echo "══ 6. 换核后头一次体检没就绪、重试后一致 → 不误判 ══"
 fresh; OLD="$(mkold)"; state upstream false; release "$PIN" "$GZ_SHA"; health_seq "$HOK" "$HBAD" "$HOK"
 rc="$(run _kernel_upgrade)"
@@ -272,6 +350,11 @@ fresh; mkold >/dev/null
 rc="$(run _update_core_binary)"
 [[ "$rc" == 0 && "$(binsha)" == "$PIN_BIN" && ! -e "$ETC/kernel.json" ]] \
   && ok "没有记录的机器: 行为与以前一样(换成钉值), 也不新建记录" || bad "没有记录的机器上行为变了(rc=$rc)"
+
+fresh; mkold >/dev/null; LIVE="$WORK/nofix.json"
+rc="$(run _update_core_binary)"; LIVE="$WORK/good.json"
+[[ "$rc" == 0 && "$(binsha)" == "$PIN_BIN" ]] && ! grep -q 手机代理 "$WORK/out" \
+  && ok "换成钉值这条路不跑手机代理那项检查(钉值在 CI 里验过, 退路上不多设一道坎)" || bad "换钉值的路上多了一道检查(rc=$rc)"
 
 echo
 echo "══ 9. revert: 改回跟发布(自动一并关)并换回发布钉值 ══"

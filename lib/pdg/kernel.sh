@@ -6,8 +6,10 @@
 #
 # 信任模型比钉值弱, 不要读成比实际更强: 钉值是人看过、CI 跑过 E2E 的; 跟上游时信任锚只剩
 # "GitHub Release API 给的 asset digest 与下载物一致", 新内核也没经过 E2E。所以换核这一步
-# 补上本机能做的三道门: 版本护栏(稳定版 / 不低于钉值 / 不跨大版本)、取件核对(digest 必须
-# 有且一致 / ELF 架构 / 自报版本精确相等)、换核前后体检对照(变差就换回旧核)。
+# 补上本机能做的四道门: 版本护栏(稳定版 / 不低于钉值 / 不跨大版本)、取件核对(digest 必须
+# 有且一致 / ELF 架构 / 自报版本精确相等)、换上之前在隔离网络里试一遍手机代理那种连接
+# (过不了、或这项没做成都不换)、换核前后体检对照(变差就换回旧核)。
+# 换回发布钉值(pdg update / revert)不跑第三道: 钉值在 CI 里用真内核验过同一件事, 退路上不多设一道坎。
 # 判定与本机记录都在 kernelfollow.py —— doctor 与 pdg update 认的是同一份, 这里只编排。
 
 _kf(){   # 跑 kernelfollow.py 的子命令。找不到模块 = 失败, 不当作"没开跟随"
@@ -31,8 +33,8 @@ _kernel_installed(){
 # _kernel_install <目标版本> <归档 URL> <上游归档 sha256>: 换上一个上游稳定版。
 #   0 = 已换上、体检与换核前一致、记录已写; 1 = 没换成(现有内核没动, 或已还原)。
 #   原因写进 KF_WHY; KF_KIND 分两类(给"失败过就不自动重试"用, 见 kernelfollow.note):
-#     fail  = 这一版本身的问题(摘要不符 / 不是本机架构 / 自报版本不对 / 换核校验没过 / 体检变差 / 没有可对照的体检);
-#     error = 这一次没做成、与版本无关(建不出临时目录 / 下载失败 / 体检采不到 / 备份失败 / 记录没写成)。
+#     fail  = 这一版本身的问题(摘要不符 / 不是本机架构 / 自报版本不对 / 手机代理那种连接过不了 / 换核校验没过 / 体检变差 / 没有可对照的体检);
+#     error = 这一次没做成、与版本无关(建不出临时目录 / 下载失败 / 手机代理那种连接的检查没做成 / 体检采不到 / 备份失败 / 记录没写成)。
 KF_WHY=""; KF_KIND=""
 _kernel_install(){
   local ver="$1" url="$2" asha="$3" arch bindir tmp crc out stash bak="" bsha="" i reg="" regressed=1 nsha
@@ -67,6 +69,17 @@ _kernel_install(){
   if ! [[ "$out" =~ v?([0-9]+\.[0-9]+\.[0-9]+) && "v${BASH_REMATCH[1]}" == "$ver" ]]; then
     KF_WHY="新内核自报的版本不是 $ver"; c_y "  $KF_WHY → 拒绝换核"; rm -rf "$tmp"; return 1
   fi
+  # 手机代理那种连接: 换上之前先在隔离的网络里拿新内核跑一次(kernelfollow.phonecheck), 现网一点不碰。
+  # 下面的 -t / 重启稳定 / 体检都不走「目标是网关自己、域名靠嗅探」这条路, 上游改了嗅探它们看不出来。
+  # 没做成(建不出命名空间等)也不换 —— 没验过不等于没问题。
+  echo "  先在隔离环境里试一遍手机代理那种连接(几秒)…"
+  out="$(_kf phonecheck --new "$tmp/mihomo" --old "$bindir/mihomo" --cfg "${PDG_MIHOMO_CFG:-/etc/mihomo/config.yaml}")"; crc=$?
+  case "$crc" in
+    0) c_g "  $out";;
+    3) KF_WHY="$out"; c_y "  $KF_WHY → 拒绝换核, 现有内核一字节未动"; rm -rf "$tmp"; return 1;;
+    *) KF_KIND=error; KF_WHY="手机代理那种连接的检查没做成: ${out:-没有输出}"
+       c_y "  $KF_WHY → 不换, 现有内核一字节未动"; rm -rf "$tmp"; return 1;;
+  esac
   # 体检前像必须在换核**之前**采。换完再采, 采到的已经是新核的结果, 对照永远相等。
   if ! _kf health > "$tmp/h0.json" 2>/dev/null; then
     KF_KIND=error; KF_WHY="换核前的体检采不到"; c_y "  $KF_WHY → 不换(没有前像就无从判断换完是不是变差了)"; rm -rf "$tmp"; return 1

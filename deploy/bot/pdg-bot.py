@@ -2969,7 +2969,8 @@ def kernel_page():
         lines.append("⚠️ " + _esc(kv["state_error"]))
     lines.append("")
     if mode == "upstream":
-        lines.append("跟上游: 不等项目发版, 直接换上游稳定版; 换核前后自动体检, 变差就换回旧核。"
+        lines.append("跟上游: 不等项目发版, 直接换上游稳定版; 换上之前先试一遍手机代理那种连接, 过不了就不换; "
+                     "换核前后自动体检, 变差就换回旧核。"
                      "新内核没经过项目的 E2E, 信任锚只有上游给的摘要。")
     else:
         lines.append("跟发布: 内核随项目发版走, 由「🔄 更新」收敛到发布钉值(默认, 最稳)。")

@@ -4,7 +4,7 @@
 每条: 精确改坏生产代码一处 → 至少一条**针对性**测试由绿转红 → 逐字节还原并 sha256 校验。
 判据纪律同 6.1c-final-negative-controls.py: 锚点必须恰好命中一次; 改坏后的代码必须仍然
 合法(红灯得来自判据, 不是解析器); 0 条转红一律判无效; 还原走逐字节备份 + sha256。
-开跑前先空测: 没改坏时两支门测试必须全绿, 否则一条都不跑、退出 2(门测试自己起不来时, 每条都会被算成「转红」)。
+开跑前先空测: 没改坏时三支门测试必须全绿, 否则一条都不跑、退出 2(门测试自己起不来时, 每条都会被算成「转红」)。
 
 用法: python3 tests/negctl/kernel-follow-negative-controls.py [起始编号-结束编号]
 """
@@ -29,6 +29,7 @@ for f in TOUCHED:
 
 PY = "tests/test-kernel-follow.py"
 SH = "tests/test-kernel-follow-cli.sh"
+RB = "tests/test-kernel-phonecheck-realbin.py"
 
 
 def restore():
@@ -140,7 +141,7 @@ C = "deploy/bot/checks.py"
 # 每条负控都会因为那一行 [FAIL] 被记成「转红」, 整轮看着全有效、其实什么都没验(2026-12-08 栽过一次)。
 def baseline():
     bad = []
-    for g in (PY, SH):
+    for g in (PY, SH, RB):
         r, c = run_test(g)
         if r or c:
             bad.append("%s 红 %d%s" % (os.path.basename(g), r, "(%s)" % c if c else ""))
@@ -153,7 +154,7 @@ if _BASE:
     restore()
     shutil.rmtree(BAK, ignore_errors=True)
     sys.exit(2)
-print("空测: 没改坏时 %s 与 %s 都是绿的" % (os.path.basename(PY), os.path.basename(SH)))
+print("空测: 没改坏时 %s 都是绿的" % " / ".join(os.path.basename(g) for g in (PY, SH, RB)))
 
 nc(1, "预发布不再被拒", K,
    'if data.get("prerelease") is not False or data.get("draft") is not False:',
@@ -224,6 +225,25 @@ nc(20, "doctor 把读不到记录当成没有记录(报不符)", C,
 nc(21, "error 也算失败过", K,
    'return last.get("result") == "fail" and last.get("version") == version',
    'return last.get("result") in ("fail", "error") and last.get("version") == version', [PY, SH])
+
+# 换上之前那项「手机代理那种连接」检查
+nc(22, "不发数据的连接之后不再复测", K,
+   '    if not (r["after"] and all(r["after"])):', '    if False:', [PY, RB])
+nc(23, "不发数据的连接没被关掉也往下判", K,
+   '    if r["closed"] != PC_SILENT:', '    if False:', [PY, RB])
+nc(24, "检查没做成当成通过", KS,
+   '    0) c_g "  $out";;\n', '    0|1|2) c_g "  $out";;\n', [SH])
+nc(25, "过不了也照换", KS,
+   '    3) KF_WHY="$out"; c_y "  $KF_WHY → 拒绝换核, 现有内核一字节未动"; rm -rf "$tmp"; return 1;;',
+   '    3) c_y "  $out";;', [SH])
+nc(26, "新旧都过不了算成新内核的错(自动从此不再试)", K,
+   'return 1, "新内核和现在这份都过不了', 'return 3, "新内核和现在这份都过不了', [PY, RB, SH])
+nc(27, "隔离环境搭不起来当成通过", K,
+   "    except PCEnv as e:\n        return 1, str(e)", "    except PCEnv as e:\n        return 0, str(e)", [PY, RB, SH])
+nc(28, "不发数据的连接只开 3 条(喂不满上游的计数)", K,
+   "PC_SILENT = 12 ", "PC_SILENT = 3 ", [PY, RB])
+nc(29, "现网的规则集整份交给新内核", K,
+   '"sniffer": sn, "rule-providers": rps,', '"sniffer": sn, "rule-providers": have,', [PY, RB])
 
 print("\n" + "═" * 66)
 for num, title, red, det in RESULTS:

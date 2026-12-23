@@ -46,7 +46,7 @@ journalctl -t pdg-event --since '2026-11-12 00:00:00 UTC' --no-pager -o cat | gr
 
 | 事件 | 什么时候打 | `result` 的取值 | 其它字段 |
 |---|---|---|---|
-| `kernel.switch` | `pdg kernel upgrade` 每一个出口, 包括 tick 发起的那一次 | `ok` 换上了且体检一致 · `fail` 这一版本身的问题(摘要不符、体检变差…) · `error` 这一次没做成、与版本无关(下载失败、记录读不出…) · `skip` 不换(跟发布、护栏拒绝) · `noop` 已是目标版本 | `via` `from`(换前被认可的版本, 认不出写 `未知`) `to` `why` |
+| `kernel.switch` | `pdg kernel upgrade` 每一个出口, 包括 tick 发起的那一次 | `ok` 换上了且体检一致 · `fail` 这一版本身的问题(摘要不符、过不了手机代理那种连接、体检变差…) · `error` 这一次没做成、与版本无关(下载失败、手机代理那种连接的检查没做成、记录读不出…) · `skip` 不换(跟发布、护栏拒绝) · `noop` 已是目标版本 | `via` `from`(换前被认可的版本, 认不出写 `未知`) `to` `why` |
 | `kernel.revert` | `pdg kernel revert` 每一个出口 | `ok` 换回钉值 · `noop` 本来就是钉值 · `error` | `via` `to` `why` |
 | `kernel.tick` | 每日定时每跑一次 tick 都打一行, **没开跟随的机器也打**(`off`), 证明定时确实走到了这一步 | `off` 不是「跟上游 + 自动」· `latest` 已是上游最新 · `skip` 护栏不换 · `wait` 还没满等待期 · `held` 这一版自动换失败过、不再自动重试 · `due` 该换了(紧接着一行 `kernel.switch via=auto`) · `error` | `via=auto` `target` `published` `mode` `auto` `why` |
 | `kernel.mode` | `pdg kernel mode <pinned\|upstream>` | `ok` · `fail` | `via` `to` |

@@ -13,7 +13,8 @@ pdg update 觉得没事, 或者反过来。
   · 钉值是人看过、CI 跑过 E2E 的。跟上游时, 信任锚只剩"GitHub Release API 给出的
     sha256 asset digest 与下载物一致" —— 文件与摘要由同一方托管, 上游被攻破时两者一起变;
   · 新内核没经过 E2E。能补的只有本机这几道: 版本护栏(稳定版 / 不低于钉值 / 不跨大版本)、
-    取件核对(digest 必须有且一致 / ELF 架构 / 自报版本精确相等)、换核前后体检对照。
+    取件核对(digest 必须有且一致 / ELF 架构 / 自报版本精确相等)、换上之前在隔离网络里试一遍
+    手机代理那种连接(phonecheck)、换核前后体检对照。
   · doctor 跟上游时核对的是本机记录(kernel.json)里的摘要。有 root 的人能把二进制和记录
     一起改掉; `pdg kernel status --online` 会再向上游核一次 digest, doctor 本身不联网。
 
@@ -31,6 +32,8 @@ pdg update 觉得没事, 或者反过来。
   kernelfollow.py due --published-at T [--days N]   rc 0 已满 N 天 / 3 未满
   kernelfollow.py health                            换核体检, JSON 到 stdout
   kernelfollow.py compare BEFORE AFTER              rc 0 不比前像差 / 1 有退步(stdout 列出)
+  kernelfollow.py phonecheck --new B --old B --cfg F  换核前的「手机代理那种连接」检查(隔离网络里跑, 不碰现网)
+                                                    rc 0 通过 / 3 新内核的问题(现在这份过得了) / 其它 没做成
   kernelfollow.py status --pin P --installed I --source S [--online --arch A] [--kv]
   kernelfollow.py notify TEXT                       经 bot 凭据发 Telegram(尽力而为)
 """
@@ -40,10 +43,13 @@ import hashlib
 import json
 import os
 import re
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 import urllib.request
 
@@ -71,6 +77,15 @@ GROUP_TYPES = {"Selector", "URLTest", "Fallback", "LoadBalance", "Relay", "Compa
 HEALTH_URL = "https://www.gstatic.com/generate_204"
 HEALTH_MAX_OUTBOUNDS = 16
 HEALTH_DELAY_MS = 5000
+# 换核前的「手机代理那种连接」检查(phonecheck)。地址是文档保留段, 只在隔离的网络命名空间里用。
+PC_GW = "192.0.2.10"
+PC_REDIR = 7893
+PC_HOST = "pdg-probe.test"
+PC_MARK = b"PDG-PROBE-OK"
+PC_SILENT = 12                                # 不发数据的连接条数。上游的失败计数是「超过 5 次」, 留一倍多的余量
+PC_START_S = 15                               # 等内核开始监听
+PC_SILENT_S = 6                               # 等不发数据的连接被关掉(内核的嗅探超时是 1 秒)
+PC_RUN_S = 45                                 # 跑一次的总上限
 
 
 class KFError(Exception):
@@ -461,6 +476,239 @@ def has_baseline(before):
 
 
 # ── 通知 ──────────────────────────────────────────────────────────────────────
+# ── 换核前的「手机代理那种连接」检查 ───────────────────────────────────────────
+# 手机走代理的连接都是劫持过来的: 目标只有一个(网关自己的 IP:443), 域名要靠内核嗅探出来。几条连上
+# 就不发数据的连接曾能让内核 600 秒不再嗅探这个目标, 需要代理的 App 整片打不开(v1.14.7 用
+# sniffer.force-domain 绕开, 见 sb2mihomo.PURE_IP_PROVIDER)。跟上游的机器会自己换上本项目 CI 没跑过的
+# 内核, 而 `mihomo -t`、重启稳定、health 都不走这条路 —— 所以换上之前单独跑一次。
+#
+# 在一次性的网络 + 进程命名空间里跑: 只有回环, 没有任何对外的路, 也碰不到现网的端口与防火墙;
+# 外层退出时里面的进程由内核一并收掉。内核配置只取现网那份的 sniffer(和它引用的内联规则集),
+# 其余是最小骨架 —— 不带节点、密钥、管理面。上游出口是同一进程里的 SOCKS5 替身: 它看得到内核
+# 交过来的是域名还是 IP, 所以不需要证书、DNS、外网。
+class PCEnv(KFError):
+    """隔离环境没搭起来: 与哪一版内核无关, 换个内核再跑也一样。"""
+
+
+def phone_cfg(live):
+    """现网配置 → 隔离环境里用的最小配置(替身出口的端口进去之后再填)。嗅探那一段原样照搬: 要验的就是「新内核 + 这台机器的嗅探设置」。"""
+    sn = live.get("sniffer") if isinstance(live, dict) else None
+    if not isinstance(sn, dict) or sn.get("enable") is not True:
+        raise PCEnv("现在的内核配置里没有开嗅探")
+    have = live.get("rule-providers") if isinstance(live.get("rule-providers"), dict) else {}
+    rps = {}
+    for key in ("force-domain", "skip-domain"):
+        for item in sn.get(key) or []:
+            if not (isinstance(item, str) and item.startswith("rule-set:")):
+                continue
+            for name in item[len("rule-set:"):].split(","):
+                rp = have.get(name)
+                if not isinstance(rp, dict) or rp.get("type") != "inline":
+                    raise PCEnv("嗅探设置引用的规则集 %s 不是内联的, 隔离环境里取不到" % name)
+                rps[name] = rp
+    return {"redir-port": PC_REDIR, "bind-address": "*", "allow-lan": True, "mode": "rule", "ipv6": False,
+            "log-level": "warning", "external-controller": "", "find-process-mode": "off",
+            "profile": {"store-selected": False, "store-fake-ip": False},
+            "sniffer": sn, "rule-providers": rps,
+            "proxies": [{"name": "standin", "type": "socks5", "server": "127.0.0.1", "port": 0}],
+            # 第一条与现网同义: 目标仍是网关自己 = 没嗅探出域名 = 立刻关掉
+            "rules": ["IP-CIDR,%s/32,REJECT,no-resolve" % PC_GW, "MATCH,standin"]}
+
+
+def _pc_standin(ls):
+    """SOCKS5 替身出口: 只在「CONNECT 的是 PC_HOST 这个域名」且收到了 TLS 首包时回记号。"""
+    def rd(c, n):
+        b = b""
+        while len(b) < n:
+            x = c.recv(n - len(b))
+            if not x:
+                raise OSError("eof")
+            b += x
+        return b
+
+    def one(c):
+        try:
+            with c:
+                c.settimeout(5)
+                rd(c, rd(c, 2)[1])
+                c.sendall(b"\x05\x00")
+                atyp = rd(c, 4)[3]
+                host = rd(c, rd(c, 1)[0]) if atyp == 3 else (rd(c, 4 if atyp == 1 else 16) and b"")
+                rd(c, 2)
+                c.sendall(b"\x05\x00\x00\x01\x7f\x00\x00\x01\x00\x00")
+                if rd(c, 1) == b"\x16" and host == PC_HOST.encode():
+                    c.sendall(PC_MARK)
+                    c.recv(65536)
+        except OSError:
+            pass
+    while True:
+        threading.Thread(target=one, args=(ls.accept()[0],), daemon=True).start()
+
+
+def _pc_hello():
+    """一个带 SNI 的 TLS ClientHello(只要首包, 不做握手)。"""
+    ctx = ssl.create_default_context()
+    out = ssl.MemoryBIO()
+    try:
+        ctx.wrap_bio(ssl.MemoryBIO(), out, server_hostname=PC_HOST).do_handshake()
+    except ssl.SSLWantReadError:
+        pass
+    return out.read()
+
+
+def _pc_normal(hello):
+    try:
+        with socket.create_connection((PC_GW, 443), 3) as s:
+            s.settimeout(5)
+            s.sendall(hello)
+            got = b""
+            while len(got) < len(PC_MARK):
+                x = s.recv(64)
+                if not x:
+                    return False
+                got += x
+            return got == PC_MARK
+    except OSError:
+        return False
+
+
+def _pc_silent(res, i):
+    try:
+        with socket.create_connection((PC_GW, 443), 3) as s:
+            s.settimeout(PC_SILENT_S)
+            res[i] = s.recv(1) == b""
+    except ConnectionResetError:
+        res[i] = True
+    except OSError:
+        res[i] = False
+
+
+def _pc_inner(work, binp):
+    """命名空间里的那一半。最后一行打一份 JSON; 环境搭不起来时 env 里是原因。"""
+    r = {"env": "", "up": False, "before": [], "closed": 0, "after": [], "log": ""}
+    nft = ("table ip pdgpc {\n chain out {\n  type nat hook output priority -100; policy accept;\n"
+           "  ip daddr %s tcp dport 443 redirect to :%d\n }\n}\n" % (PC_GW, PC_REDIR))
+    for cmd, inp in ((["ip", "link", "set", "lo", "up"], None),
+                     (["ip", "addr", "add", PC_GW + "/32", "dev", "lo"], None), (["nft", "-f", "-"], nft)):
+        try:
+            p = subprocess.run(cmd, input=inp, capture_output=True, text=True, timeout=10)
+            bad = p.returncode and (p.stderr.strip().split("\n")[0] or "退出码 %d" % p.returncode)
+        except (OSError, subprocess.SubprocessError) as e:
+            bad = type(e).__name__
+        if bad:
+            r["env"] = "%s: %s" % (cmd[0], bad[:120])
+            return r
+    ls = socket.create_server(("127.0.0.1", 0), backlog=64)
+    threading.Thread(target=_pc_standin, args=(ls,), daemon=True).start()
+    cfg = os.path.join(work, "config.yaml")
+    with open(cfg, encoding="utf-8") as f:
+        c = json.load(f)
+    c["proxies"][0]["port"] = ls.getsockname()[1]
+    with open(cfg, "w", encoding="utf-8") as f:
+        json.dump(c, f, ensure_ascii=False)
+    home, logp = os.path.join(work, "home"), os.path.join(work, "log")
+    os.makedirs(home, exist_ok=True)
+    with open(logp, "wb") as lf:
+        try:
+            p = subprocess.Popen([binp, "-d", home, "-f", cfg], stdin=subprocess.DEVNULL, stdout=lf, stderr=lf)
+        except OSError as e:
+            r["log"] = "起不来: " + type(e).__name__
+            return r
+        end = time.monotonic() + PC_START_S
+        while time.monotonic() < end and p.poll() is None and not r["up"]:
+            try:
+                socket.create_connection(("127.0.0.1", PC_REDIR), 1).close()
+                r["up"] = True
+            except OSError:
+                time.sleep(0.1)
+        if r["up"]:
+            hello = _pc_hello()
+            r["before"] = [_pc_normal(hello), _pc_normal(hello)]
+            if all(r["before"]):
+                res = [False] * PC_SILENT
+                ts = [threading.Thread(target=_pc_silent, args=(res, i), daemon=True) for i in range(PC_SILENT)]
+                for t in ts:
+                    t.start()
+                for t in ts:
+                    t.join(PC_SILENT_S + 4)
+                r["closed"] = sum(res)
+                r["after"] = [_pc_normal(hello)]
+                time.sleep(1)
+                r["after"].append(_pc_normal(hello))
+        if p.poll() is None:
+            p.kill()
+        p.wait()
+    with open(logp, encoding="utf-8", errors="replace") as f:
+        bad = [x.strip() for x in f if "level=error" in x or "level=fatal" in x or "panic" in x]
+    r["log"] = bad[0][-160:] if bad else ""
+    return r
+
+
+def _pc_run(binp, cfg, work):
+    """拿一份内核跑一次。返回 (过没过, 原因); 隔离环境搭不起来抛 PCEnv。"""
+    with tempfile.TemporaryDirectory(prefix="phonecheck.", dir=work) as d:
+        env = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "HOME": d, "LC_ALL": "C.UTF-8"}   # 不把调用方的环境交给新内核
+        with open(os.path.join(d, "config.yaml"), "w", encoding="utf-8") as f:
+            json.dump(cfg, f, ensure_ascii=False)
+        cmd = ["unshare"] + (["-U", "-r"] if os.geteuid() else []) + ["--net", "--pid", "--fork", "--kill-child", "--",
+               sys.executable, "-I", os.path.abspath(__file__), "phonecheck-inner", d, os.path.abspath(binp)]
+        try:
+            p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=PC_RUN_S)
+        except subprocess.TimeoutExpired:
+            return False, "%d 秒内没跑完" % PC_RUN_S
+        except OSError as e:
+            raise PCEnv("建不出隔离的网络环境(unshare: %s)" % type(e).__name__) from None
+    try:
+        r = json.loads(p.stdout.strip().split("\n")[-1])
+    except ValueError:
+        raise PCEnv("建不出隔离的网络环境(%s)" % ((p.stderr.strip().split("\n")[-1] or "没有输出")[:160])) from None
+    if r["env"]:
+        raise PCEnv("隔离的网络环境没搭起来(%s)" % r["env"])
+    tail = "(%s)" % r["log"] if r["log"] else ""
+    if not r["up"]:
+        return False, "在隔离环境里没起来" + tail
+    if not (r["before"] and all(r["before"])):
+        return False, "接不住手机代理那种连接, 一开始就不通" + tail
+    # 不发数据的连接没被关掉 = 失败计数没被喂到, 后面通不通都说明不了什么 —— 不当成通过。
+    if r["closed"] != PC_SILENT:
+        return False, "对不发数据的连接处理方式变了(%d 条里只关掉 %d 条), 这项测不出结果" % (PC_SILENT, r["closed"])
+    if not (r["after"] and all(r["after"])):
+        return False, "在 %d 条不发数据的连接之后, 手机代理那种连接就不通了" % PC_SILENT
+    return True, ""
+
+
+def phonecheck(new, old, cfg):
+    """返回 (退出码, 话)。话会进 Telegram(HTML)与 journal, 去掉里面的 < > &(内核日志、报错原文里可能有)。"""
+    code, why = _phonecheck(new, old, cfg)
+    return code, re.sub(r"[<>&\s]+", " ", why).strip()
+
+
+def _phonecheck(new, old, cfg):
+    """新内核过 → 0; 新的两次都不过而现在这份过得了 → 3(这一版的问题);
+    两份都不过、或隔离环境搭不起来 → 1: 说不清是不是新版的问题, 也**不当成通过**。"""
+    try:
+        with open(cfg, encoding="utf-8") as f:
+            live = json.load(f)
+    except (OSError, ValueError):
+        return 1, "现在的内核配置读不出"
+    work = os.path.dirname(os.path.abspath(new))
+    try:
+        mini, why = phone_cfg(live), ""
+        for _ in range(2):
+            good, why = _pc_run(new, mini, work)
+            if good:
+                return 0, "手机代理那种连接: 新内核过得了"
+        for _ in range(2):
+            good, owhy = _pc_run(old, mini, work)
+            if good:
+                return 3, "新内核%s; 现在这份内核没有这个问题" % why
+        return 1, "新内核和现在这份都过不了, 分不清是不是新版的问题。新内核%s; 现在这份%s" % (why, owhy)
+    except PCEnv as e:
+        return 1, str(e)
+    except OSError as e:                      # 临时目录建不出 / 写满了
+        return 1, "临时文件写不成(%s)" % (e.strerror or type(e).__name__)
+
+
 def notify(text):
     """经 bot 的凭据发给允许的用户。与 healthcheck 同一套读凭据与发送, 不另存一份。
     凭据没配齐就安静返回 —— 没人可通知不是故障。"""
@@ -556,6 +804,10 @@ def main(argv=None):
     a.add_argument("--days", type=int, default=AUTO_WAIT_DAYS)
     sp.add_parser("health")
     a = sp.add_parser("compare"); a.add_argument("before"); a.add_argument("after")
+    a = sp.add_parser("phonecheck")
+    for k in ("--new", "--old", "--cfg"):
+        a.add_argument(k, required=True)
+    a = sp.add_parser("phonecheck-inner"); a.add_argument("work"); a.add_argument("bin")
     a = sp.add_parser("status"); a.add_argument("--pin", required=True); a.add_argument("--installed", default="")
     a.add_argument("--source", required=True, choices=("pin", "upstream", "unknown"))
     a.add_argument("--online", action="store_true"); a.add_argument("--arch", default="")
@@ -630,6 +882,13 @@ def main(argv=None):
             if reg:
                 print("、".join(reg))
                 return 1
+            return 0
+        if o.cmd == "phonecheck":
+            code, why = phonecheck(o.new, o.old, o.cfg)
+            print(why)
+            return code
+        if o.cmd == "phonecheck-inner":
+            print(json.dumps(_pc_inner(o.work, o.bin), ensure_ascii=False))
             return 0
         if o.cmd == "status":
             sys.stdout.write(status(o.pin, o.installed, o.source, o.online, o.arch, o.kv))

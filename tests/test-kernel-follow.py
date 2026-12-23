@@ -12,6 +12,8 @@ kernelfollow.py 是"认不认 / 能不能换"的唯一一份: pdg update 的保�
   · 本机记录: 默认跟发布、原子写 0600、坏记录不被静默抹平、previous 的挪动规则;
   · 认不认: 五件事同时成立, 且**先证内容再执行**(摘要不符的文件一次都不跑);
   · 体检对照: 只认"前像 ok → 后像不 ok"为退步;
+  · 换核前的「手机代理那种连接」检查: 交给新内核的配置里只有嗅探那一段; 新旧两份内核各种结果怎么判
+    (真内核、真命名空间那一半在 test-kernel-phonecheck-realbin.py);
   · doctor: 跟上游且被认 → ok 并说明是跟随; 其余照旧按钉值判。
 网络与管理面全部打桩: 本测试不连外网, 也不连任何管理端口。
 """
@@ -461,6 +463,140 @@ kv = dict(l.split("=", 1) for l in kf.status(PIN, PIN, "pin", True, "amd64", Tru
 check(kv.get("verdict") == "error", "查不到上游 → error(不冒充已是最新)")
 txt = kf.status(PIN, "", "unknown")
 check("对不上" in txt and "跟发布" in txt, "人读版本: 内容对不上时明说")
+
+print()
+print("══ 6b. 换核前的「手机代理那种连接」检查: 配置抽取与判定 ══")
+RP = {"type": "inline", "behavior": "classical", "payload": ["DOMAIN-REGEX,^$"]}
+SN = {"enable": True, "parse-pure-ip": True, "override-destination": True,
+      "force-domain": ["rule-set:pdg-pure-ip"], "sniff": {"TLS": {"ports": [443]}}}
+LIVE = {"secret": "S3CRET", "external-controller": "127.0.0.1:9090", "sniffer": SN,
+        "proxies": [{"name": "x", "type": "ss", "server": "203.0.113.7", "password": "S3CRET"}],
+        "rule-providers": {"rs_00000001": {"type": "http", "url": "https://u.test/?t=S3CRET"}, "pdg-pure-ip": RP},
+        "rules": ["IP-CIDR,203.0.113.9/32,REJECT,no-resolve", "MATCH,x"]}
+
+
+def live(**over):
+    d = json.loads(json.dumps(LIVE))
+    for k, v in over.items():
+        if v is None:
+            d.pop(k.replace("_", "-"), None)
+        else:
+            d[k.replace("_", "-")] = v
+    return d
+
+
+def noenv(d):
+    try:
+        kf.phone_cfg(d)
+        return ""
+    except kf.PCEnv as e:
+        return str(e)
+
+
+m = kf.phone_cfg(live())
+check(m["sniffer"] == SN and m["rule-providers"] == {"pdg-pure-ip": RP}, "嗅探那一段与它引用的内联规则集原样照搬")
+txt = json.dumps(m)
+check(not [x for x in ("S3CRET", "u.test", "203.0.113", "9090", "secret") if x in txt],
+      "交给新内核的配置里没有节点 / 密钥 / 规则集网址 / 真网关地址 / 管理面")
+check(m["external-controller"] == "" and [p["server"] for p in m["proxies"]] == ["127.0.0.1"]
+      and m["rules"] == ["IP-CIDR,%s/32,REJECT,no-resolve" % kf.PC_GW, "MATCH,standin"],
+      "管理面关着, 唯一的出口是回环上的替身, 第一条仍是「目标是网关自己 → 拒绝」")
+check("没有开嗅探" in noenv(live(sniffer=None)) and "没有开嗅探" in noenv(live(sniffer=dict(SN, enable=False)))
+      and "没有开嗅探" in noenv([1]), "没有嗅探 / 嗅探关着 / 不是对象 → 说清楚, 不硬跑")
+check("不是内联的" in noenv(live(rule_providers=None))
+      and "不是内联的" in noenv(live(rule_providers={"pdg-pure-ip": {"type": "http", "url": "https://u.test/"}})),
+      "引用的规则集不在 / 要联网取 → 说清楚, 不硬跑")
+
+PCD = os.path.join(WORK, "pc")
+os.makedirs(PCD)
+LCFG = os.path.join(PCD, "live.yaml")
+with open(LCFG, "w", encoding="utf-8") as f:
+    json.dump(LIVE, f)
+real_run, SEQ, CALLS = kf._pc_run, [], []
+
+
+def fake_run(binp, cfg, work):
+    CALLS.append(os.path.basename(binp))
+    r = SEQ.pop(0)
+    if isinstance(r, Exception):
+        raise r
+    return r
+
+
+def pc(*seq, cfg=LCFG):
+    SEQ[:], CALLS[:] = list(seq), []
+    rc, out = run_main(["phonecheck", "--new", PCD + "/new", "--old", PCD + "/old", "--cfg", cfg])
+    return rc, out.rstrip("\n"), list(CALLS)
+
+
+GOOD, POOR = (True, ""), (False, "过不了")
+kf._pc_run = fake_run
+rc, out, c = pc(GOOD)
+check(rc == 0 and c == ["new"], "新内核过 → 0, 不去跑现在这份")
+rc, out, c = pc(POOR, GOOD)
+check(rc == 0 and c == ["new", "new"], "头一次没过、再试过了 → 0(一次抖动不冤枉新内核)")
+rc, out, c = pc(POOR, POOR, GOOD)
+check(rc == 3 and c == ["new", "new", "old"] and "现在这份内核没有这个问题" in out, "新的两次都不过、现在这份过得了 → 3(这一版的问题)")
+rc, out, c = pc(POOR, POOR, POOR, GOOD)
+check(rc == 3 and c == ["new", "new", "old", "old"], "现在这份也给两次机会")
+rc, out, c = pc(POOR, POOR, POOR, POOR)
+check(rc == 1 and "分不清" in out, "两份都不过 → 1, 不算新版的错, 也不当成通过")
+rc, out, c = pc(kf.PCEnv("建不出隔离的网络环境"))
+check(rc == 1 and c == ["new"] and "建不出隔离的网络环境" in out, "隔离环境搭不起来 → 1, 不再白试")
+rc, out, c = pc(POOR, POOR, kf.PCEnv("建不出隔离的网络环境"))
+check(rc == 1, "跑现在这份时环境没了 → 1, 不把账算在新内核头上")
+rc, out, c = pc(OSError(28, "No space left on device"))
+check(rc == 1 and c == ["new"] and "No space" in out, "临时文件写不成(磁盘满)→ 1, 说清原因, 不抛异常")
+rc, out, c = pc(GOOD, cfg=PCD + "/nope")
+check(rc == 1 and not c and "读不出" in out, "现网配置读不出 → 1, 一次都不跑")
+rc, out, c = pc((False, "x <b>&\n y"), POOR, POOR, (False, "a<i>&b"))
+check(rc == 1 and not [x for x in "<>&\n" if x in out], "原因里的 < > & 和换行去掉(会进 Telegram 与 journal)")
+kf._pc_run = real_run
+
+
+class Done:
+    def __init__(self, out="", err=""):
+        self.stdout, self.stderr = out, err
+
+
+def one(res):
+    """换掉 subprocess.run, 只看 _pc_run 怎么读命名空间里那一半的结果。"""
+    seen, keep = [], kf.subprocess.run
+
+    def run(cmd, **kw):
+        seen.append((cmd, kw))
+        if isinstance(res, Exception):
+            raise res
+        return res
+    kf.subprocess.run = run
+    try:
+        return kf._pc_run(PCD + "/new", kf.phone_cfg(LIVE), PCD), seen
+    except kf.PCEnv as e:
+        return "PCEnv: " + str(e), seen
+    finally:
+        kf.subprocess.run = keep
+
+
+def inner(**over):
+    d = {"env": "", "up": True, "before": [True, True], "closed": kf.PC_SILENT, "after": [True, True], "log": ""}
+    d.update(over)
+    return Done("杂音\n" + json.dumps(d) + "\n")
+
+
+r, seen = one(inner())
+check(set(seen[0][1]["env"]) == {"PATH", "HOME", "LC_ALL"}, "调用方的环境变量不交给新内核")
+check(r == (True, "") and seen[0][0][0] == "unshare" and {"--net", "--pid", "--fork", "--kill-child"} <= set(seen[0][0])
+      and seen[0][1].get("timeout") == kf.PC_RUN_S, "基线: 全对 → 过; 在独立的网络 + 进程命名空间里跑, 有总时限")
+check(not one(inner(up=False))[0][0], "没起来 → 不过")
+check(not one(inner(before=[True, False]))[0][0] and not one(inner(before=[]))[0][0], "一开始就不通 / 没测到 → 不过")
+check(not one(inner(after=[True, False]))[0][0] and not one(inner(after=[]))[0][0], "之后不通 / 没测到 → 不过")
+r = one(inner(closed=kf.PC_SILENT - 1))[0]
+check(not r[0] and "测不出结果" in r[1], "不发数据的连接没有全被关掉 → 测不出, 不当成过")
+check(not one(kf.subprocess.TimeoutExpired("x", 1))[0][0], "跑超时 → 不过")
+check(str(one(inner(env="nft: 不行"))[0]).startswith("PCEnv") and str(one(Done("", "unshare: 不许"))[0]).startswith("PCEnv")
+      and str(one(FileNotFoundError())[0]).startswith("PCEnv"), "nft 不行 / 没有输出 / 没有 unshare → 是环境的事")
+check(sorted(os.listdir(PCD)) == ["live.yaml"], "临时目录都收掉了")
+check(kf.PC_SILENT > 6, "不发数据的连接条数比上游的门槛(超过 5 次)多")
 
 print()
 print("══ 11. doctor: 跟随分支 ══")

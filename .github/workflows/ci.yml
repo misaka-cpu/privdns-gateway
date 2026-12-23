@@ -772,6 +772,12 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: bash tests/test-kernel-follow-cli.sh
 
+      # 换上之前那项检查本身分不分得出好坏: 真内核在 unshare 出来的网络 + 进程命名空间里跑(靠上面「放开
+      # 非特权用户命名空间」那一步), 「改坏的新内核」是真内核外面套一层改配置的壳。严格模式下缺能力判失败。
+      - name: "内核跟随上游 · 换核前试手机代理那种连接 (改坏的拦下/没做成不当通过/隔离/不带密钥/不留残留)"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: python3 tests/test-kernel-phonecheck-realbin.py
+
       - name: "装机取件的错误分类 (下载失败/空产物/内容不符报成三种话; 两个内核对称)"
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: bash tests/test-download-error-classification.sh
