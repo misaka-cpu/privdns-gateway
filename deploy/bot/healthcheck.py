@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""PrivDNS Gateway 健康自检 —— 服务挂 / DNS 不应答 / 证书快到期时 Telegram 私信通知。
+"""PrivDNS Gateway 健康自检 —— 服务挂 / DNS 不应答 / 证书快到期 / 代理走不通时 Telegram 私信通知。
 仅在「状态变化」时发(出问题发一次、恢复发一次), 不刷屏。由 pdg-health.timer 定时触发。
 检查逻辑复用 checks.py(与 pdg doctor 同源, 这里只跑轻量子集 checks.ALERT)。
 token / 允许 id 读自 /etc/privdns-gateway/bot.env(回退到环境变量 / 旧 unit), 不重复保存。"""
-import os, re, json, sys
+import html, os, re, json, sys
 
 ENVF = "/etc/privdns-gateway/bot.env"
 SVC = "/etc/systemd/system/pdg-bot.service"   # 仅作旧装兼容回退
@@ -37,6 +37,10 @@ import checks   # noqa: E402  (复用检查逻辑)
 
 ALLOWED = [int(x) for x in re.findall(r"\d+", _get("PDG_BOT_ALLOWED"))]
 
+# 这几项要**连续两轮**都有才通知: 出口节点自己会抖, 读防火墙也可能撞上正在重写的那一刻。
+# 「代理链路」(内核不认)不在里面: 它自己带对照、隔几秒重试过, 而那种断线总共也就约 10 分钟, 等不起。
+TWICE = ("代理出口", "代理入口")
+
 def _problems():
     out = []
     for level, label, detail in checks.run(checks.ALERT):
@@ -68,17 +72,21 @@ def main():
     # 没配齐就没人可通知, 直接安静退出 —— 这不是故障。
     if checks.bot_credentials() != "ready" or not ALLOWED:
         return
-    problems = _problems()
+    found = _problems()
     try:
-        prev = json.load(open(STATE)).get("problems", [])
+        st = json.load(open(STATE))
+        prev, seen = st.get("problems", []), st.get("seen", [])
     except Exception:  # noqa: BLE001
-        prev = []
+        prev, seen = [], []
+    problems = [p for p in found if p in prev or p in seen or p.split(" ", 1)[1].split(":")[0] not in TWICE]
     if problems and problems != prev:
-        _notify("🚨 <b>PrivDNS Gateway 异常</b>\n" + "\n".join(problems) + "\n\n详情: <code>sudo pdg doctor</code>")
-    elif not problems and prev:
+        # 说明里会有 <内网段> 这类字样, 不转义整条就被 Telegram 拒收, 退回纯文本后满屏标签
+        _notify("🚨 <b>PrivDNS Gateway 异常</b>\n" + html.escape("\n".join(problems), quote=False) + "\n\n详情: <code>sudo pdg doctor --deep</code>")
+    elif not found and prev:
         _notify("✅ <b>PrivDNS Gateway 已恢复正常</b>")
     try:
-        json.dump({"problems": problems}, open(STATE, "w"))
+        # 有问题但还在等第二轮: 不通知, 也不能当成恢复 —— 留着上次已通知的那份
+        json.dump({"problems": problems if problems or not found else prev, "seen": found}, open(STATE, "w"))
     except Exception:  # noqa: BLE001
         pass
 

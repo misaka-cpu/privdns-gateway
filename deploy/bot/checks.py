@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PrivDNS Gateway 只读检查库。doctor.py 跑全部, healthcheck.py 跑子集。
 每个 check() 返回 (level, label, detail), level ∈ 'ok'|'warn'|'fail'|'info'。只读, 不改任何东西。"""
-import os, re, json, hashlib, ipaddress, platform, subprocess, sys, urllib.request, urllib.error
+import os, re, json, hashlib, ipaddress, platform, socket, ssl, subprocess, sys, threading, time, urllib.request, urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nftscan  # noqa: E402  与迁移前置门共用的 input 链冲突判据(单一来源)
@@ -1712,6 +1712,135 @@ def check_deep_hijack_note():
             f"A 劫持 / AAAA 抑制只对来源 {c} 生效; 本机 dig(源 127.0.0.1)走直连上游, "
             "无法复现劫持。端到端请用手机走内网卡实测。")
 
+# ── 代理链路: 真的从正在跑的内核里走一趟 ──────────────────────────────────────
+# 手机走代理的连接, 目标都是网关自己(域名被劫持到网关), 去哪儿要靠内核从 TLS 首包里嗅探。嗅不出来就撞上
+# 规则第一条(反自环 REJECT)被立刻关掉, 日志里一行都没有 —— 而服务 / DNS / 证书三项全绿, 没有人知道。
+#
+# 这里从内核自己的本机入口(mixed 入站, 现网就是给 Telegram 用的那个)发一条**同样形状**的连接: 目标写网关
+# 自己的 IP, 域名只放在 TLS 首包里。mihomo 按「目标 地址:端口」记嗅探失败, 两种入口共用同一份账, 所以手机
+# 那边坏了这里也看得见; 平时只发这一条, 收到对端第一个 TLS 记录就断开。
+# 不通才发对照: 同一时刻再发一条直接报域名的。对照通、这条不通 = 内核不认; 都不通 = 出口不通, 不怪内核。
+# 换两个互不相干的网站、隔几秒重来, 有一次通就算通 —— 一个网站抽风、内核正在重启都不算故障。
+#
+# **不进 ALL**: doctor 一有 🔴, `pdg update` 的自检门就会回滚, 而这一项的结果取决于外面的节点。
+PX_HOSTS = ("www.gstatic.com", "www.cloudflare.com")
+PX_WAIT, PX_ROUNDS, PX_GAP = 8, 3, 5
+# 告警多半是在手机上看到的, 先给 Bot 里能点的那个
+PX_RESTART = "先在 Bot「🛠 运维」里点「🔄 重启服务」(或 sudo pdg restart)"
+
+
+def _px_hello(host):
+    """一个带 SNI 的 TLS 首包(不做完握手, 所以不需要 CA)。"""
+    out = ssl.MemoryBIO()
+    try:
+        ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT).wrap_bio(ssl.MemoryBIO(), out, server_hostname=host).do_handshake()
+    except ssl.SSLWantReadError:
+        pass
+    return out.read()
+
+
+def _px_try(entry, dst, host):
+    """经 SOCKS5 入口 CONNECT dst:443(dst 是 IP 就按 IP 报, 否则按域名报)。对端回了 TLS 记录 → True。"""
+    end = time.monotonic() + PX_WAIT
+
+    def rd(s, n):
+        b = b""
+        while len(b) < n:
+            s.settimeout(max(0.01, end - time.monotonic()))
+            x = s.recv(n - len(b))
+            if not x:
+                raise OSError("eof")
+            b += x
+        return b
+    try:
+        try:
+            a = b"\x01" + socket.inet_aton(dst)
+        except OSError:
+            a = b"\x03" + bytes([len(dst)]) + dst.encode()
+        with socket.create_connection(entry, PX_WAIT) as s:
+            s.sendall(b"\x05\x01\x00")
+            rd(s, 2)
+            s.sendall(b"\x05\x01\x00" + a + b"\x01\xbb")
+            h = rd(s, 4)
+            rd(s, (4 if h[3] == 1 else 16 if h[3] == 4 else rd(s, 1)[0]) + 2)
+            s.sendall(_px_hello(host))
+            return rd(s, 1) in (b"\x16", b"\x15")
+    except (OSError, ssl.SSLError):
+        return False
+
+
+def _px_into(res, k, *a):
+    res[k] = _px_try(*a)
+
+
+def _px_probe(entry, gw):
+    """→ "ok" / "kernel"(报域名的能通, 只有手机那种不通) / "exit"(都不通, 或时好时坏说不清)。"""
+    if _px_try(entry, gw, PX_HOSTS[0]):
+        return "ok"
+    seen = []
+    for i in range(PX_ROUNDS):
+        if i:
+            time.sleep(PX_GAP)
+        jobs = [(gw, h) for h in PX_HOSTS] + [(h, h) for h in PX_HOSTS]
+        res = [False] * len(jobs)
+        ts = [threading.Thread(target=_px_into, args=(res, k, entry) + j, daemon=True) for k, j in enumerate(jobs)]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join(PX_WAIT * 2)
+        n = len(PX_HOSTS)
+        if any(res[:n]):
+            return "ok"
+        seen.append(any(res[n:]))
+    return "kernel" if all(seen) else "exit"
+
+
+def _port_listening(port):
+    """本机有没有进程在听这个 TCP 端口(读 /proc, 不去连它)。"""
+    for f in ("/proc/net/tcp", "/proc/net/tcp6"):
+        try:
+            with open(f) as fh:
+                for ln in list(fh)[1:]:
+                    c = ln.split()
+                    if c[3] == "0A" and int(c[1].rsplit(":", 1)[1], 16) == port:
+                        return True
+        except (OSError, ValueError, IndexError):
+            pass
+    return False
+
+
+def check_proxy_path():
+    """手机走代理的那种连接现在通不通(做法见上)。只读: 不碰配置, 不重启。没测成是 ℹ️ 不是 🟡 —— 健康自检对 🟡 也会发通知。"""
+    NAME = "代理链路"
+    if _run(["systemctl", "is-active", "mihomo"])[1].strip() != "active":
+        return None                      # 服务没在跑由 check_services 报, 一个根因只报一次
+    try:
+        with open(MIHOMO_CFG, encoding="utf-8") as f:
+            cfg = json.load(f)
+        rules = cfg.get("rules") or []
+        gw = next(r.split(",")[1].split("/")[0] for r in rules
+                  if re.match(r"IP-CIDR,(?!127\.)[0-9.]+/32,REJECT", r))
+        ent = next(x for x in cfg.get("listeners") or [] if x.get("type") == "mixed")
+        entry = (ent["listen"] if ent.get("listen") not in (None, "", "*", "::", "0.0.0.0") else "127.0.0.1", int(ent["port"]))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
+        return ("info", NAME, "没测: 内核配置里找不到本机入口或网关地址(自己改过配置的机器会这样)")
+    r = _px_probe(entry, gw)
+    if r != "ok" and not _port_listening(entry[1]):     # 入口自己没开, 出口通不通无从知道, 别赖节点
+        return ("fail", NAME, "内核没在听本机入口 %d(Telegram 代理用的就是它), 测不了代理通不通。%s" % (entry[1], PX_RESTART))
+    if r == "kernel":
+        return ("fail", NAME, "内核不认手机走代理的那种连接了(直接报域名的能通) —— 手机上要走代理的 App 多半都打不开。"
+                "%s, 还不行就 sudo pdg doctor --deep 再测一次" % PX_RESTART)
+    if r == "exit":
+        pin = next((x.split(",")[2] for x in rules if x.startswith("IN-NAME,%s," % ent.get("name"))), "")
+        last = rules[-1].split(",")[-1] if rules else ""
+        which = "Telegram 专用的那个出口" if pin and pin != last else "默认出口"
+        return ("fail", "代理出口", "从网关经%s连不到外面(试了两个网站, 隔几秒重试过)。在 Bot 里点「🚦 测出口」看看, 或换一个出口" % which)
+    port = _mihomo_redir_port()
+    if not _port_listening(port):
+        return ("fail", NAME, "内核没在听 %d 口 —— 手机走代理的连接没有人接。%s" % (port, PX_RESTART))
+    return ("ok", NAME, "手机走代理的那种连接能通(经内核本机入口实测)")
+
+
 # ── DNS 上游可观测性: 逐上游探测可达性/延迟 + 近 1h mosdns 上游错误计数 ──
 def _upstreams_of(tag):
     """从 mosdns 配置里抽某个 forward 块的 upstream addr 列表。"""
@@ -2909,10 +3038,10 @@ ALL = [check_platform, check_services, check_bot_credentials, check_health_timer
        check_nft_extra, check_rescue_firewall, check_geosite_db, check_mem,
        check_cert, check_cert_dir_sync, check_dns, check_core_config, check_rulesets, check_rule_precedence,
        check_transactions, check_install_manifest]
-ALERT = [check_services, check_dns, check_cert]  # healthcheck 用的轻量子集(运行期故障)
+ALERT = [check_services, check_dns, check_cert, check_redirect, check_proxy_path]  # healthcheck 用的轻量子集(运行期故障)
 DEEP = [check_deep_lan_acl,
         check_deep_dot_handshake, check_deep_probe81, check_deep_dot_witness, check_deep_dns_cn,
-        check_deep_clash, check_deep_upstreams, check_deep_hijack_note]  # pdg doctor --deep 追加
+        check_deep_clash, check_proxy_path, check_deep_upstreams, check_deep_hijack_note]  # pdg doctor --deep 追加
 
 def run(funcs=None):
     # 每轮开头清掉防火墙判定缓存: 缓存的作用是"这一轮里三个检查项共用同一次 nft 查询",

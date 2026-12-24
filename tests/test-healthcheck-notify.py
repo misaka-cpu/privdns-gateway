@@ -8,10 +8,14 @@
 把结果丢掉, 谁也看不见。`pdg kernel` / `pdg platform` / `pdg lan renew` 的 --notify 都经
 kernelfollow.notify 走到这里, 健康自检自己的告警也是。
 
+第 7 节起是另一半: 每一轮自检查出什么 → 这一轮发不发、发「异常」还是「恢复」。节点会抖, 所以出口那项要
+连续两轮才发; 还在等第二轮时不能误说「已恢复」。
+
 这里不连 Telegram: bot.post 换成替身, 演它的几种回应 —— 收下 / 400 拒收 / 没有回应({}) /
 429 / 两次都拒 —— 断言的是**实际发出去的请求**(几次、带不带 parse_mode、正文与收件人)。
 """
 import importlib.util as u
+import json
 import os
 import sys
 import types
@@ -121,6 +125,57 @@ check(all(len(v) == 2 for v in g.values()) and len(c) == 4, "每人恰两次")
 print("══ 6. post 回了 None(替身之外的意外)→ 当作没有回应, 不抛 ══")
 c = run([None, None])
 check(len(c) == 2, "每人一次, 没有异常")
+
+print("══ 7. 每轮查出什么 → 发不发(! = 异常  + = 恢复  . = 不发)══")
+import tmpguard  # noqa: E402
+D = tmpguard.mkdtemp(prefix="pdg-hc.")
+KERNEL = ("fail", "代理链路", "内核不认")
+EXIT = ("fail", "代理出口", "连不到外面")
+SVC = ("fail", "服务", "未运行: mosdns")
+NFT = ("warn", "代理入口", "读不到 nftables")
+RULE = ("fail", "代理入口", "缺规则。修复: nft add rule inet pdg prerouting ip saddr <内网段> tcp dport 443")
+UNSURE = ("info", "代理链路", "没测")
+
+
+def rounds(name, seq, want, init=None):
+    """seq = 每一轮查出的问题; 返回 (记号串, 发出去的正文)。每轮都重新读写状态文件, 与真的定时任务一样。"""
+    hc.STATE = os.path.join(D, name + ".json")
+    if init is not None:
+        with open(hc.STATE, "w", encoding="utf-8") as f:
+            f.write(init)
+    got, texts = "", []
+    for r in seq:
+        fake_checks.run = lambda *a, _r=r, **k: [("ok", "本机DNS", "正常")] + _r
+        CALLS.clear()
+        hc.main()
+        t = [p["text"] for _m, p in CALLS if p["chat_id"] == 111]
+        got += "." if not t else "!" if "异常" in t[0] else "+" if "恢复" in t[0] else "?"
+        texts += t
+    check(got == want, "%s: %s%s" % (name, got, "" if got == want else " —— 应为 " + want))
+    return texts
+
+
+rounds("一直正常", [[], [], []], "...")
+T = rounds("内核不认: 当轮就发、不重复、好了说一声", [[KERNEL], [KERNEL], [KERNEL], []], "!..+")
+T = "".join(T[:1])
+check("代理链路: 内核不认" in T and "pdg doctor --deep" in T,
+      "正文带上那一项, 指的是会测代理的 doctor --deep(普通 doctor 不测这项, 照着跑会看到全绿)")
+rounds("节点隔一轮抖一次: 一条都不发", [[EXIT], [], [EXIT], [], [EXIT], []], "......")
+T = rounds("节点真断: 第二轮才发", [[EXIT], [EXIT], [EXIT], []], ".!.+")
+check("代理出口: 连不到外面" in "".join(T[:1]), "正文带上出口那一项")
+rounds("内核不认之后变成节点断: 中间不误说恢复", [[KERNEL], [EXIT], [EXIT], []], "!.!+")
+rounds("内核不认之后节点只断一轮就全好了: 报过的故障要说恢复", [[KERNEL], [EXIT], []], "!.+")
+rounds("服务挂着的时候节点也断了", [[SVC], [SVC, EXIT], [SVC, EXIT], []], "!.!+")
+rounds("读防火墙偶尔失败一次不发, 连着两次才发", [[NFT], [], [NFT], [NFT]], "...!")
+T = rounds("说明里带 <…> 的那项", [[RULE], [RULE]], ".!")
+check("ip saddr &lt;内网段&gt; tcp" in "".join(T[:1]) and "<b>PrivDNS Gateway 异常</b>" in "".join(T[:1]), "说明里的 <…> 转义过, 不会被 Telegram 当成标签拒收")
+rounds("没测成不算问题", [[UNSURE], [UNSURE]], "..")
+rounds("原来那几项照旧当轮就发", [[SVC], [SVC], []], "!.+")
+rounds("旧版留下的状态文件", [[SVC], []], ".+", json.dumps({"problems": ["❌ 服务: 未运行: mosdns"]}))
+rounds("状态文件坏了", [[KERNEL], []], "!+", "{坏的")
+rounds("状态文件给旧版读", [[SVC], [SVC, EXIT]], "!.")
+with open(hc.STATE, encoding="utf-8") as fh:
+    check(json.load(fh).get("problems") == ["❌ 服务: 未运行: mosdns"], "problems 仍是已通知过的那几行(退回旧版后它只认这个键)")
 
 print("─────────────────────────────────────────────")
 print("通过 %d, 失败 %d" % (PASS[0], FAIL[0]))

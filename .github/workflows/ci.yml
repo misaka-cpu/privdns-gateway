@@ -778,6 +778,16 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-kernel-phonecheck-realbin.py
 
+      # 健康自检里「代理通不通」那一项: 前一支用替身入口跑全判定表, 后一支用真内核 + 真防火墙规则 + 模拟的手机,
+      # 自检说通 / 不通必须和手机那一侧实际通 / 不通一致。严格模式下缺能力判失败。
+      - name: "代理链路自检 (像手机那样连/报域名作对照/分得清内核与节点/没测成不报警/不进普通 doctor)"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: python3 tests/test-proxy-path.py
+
+      - name: "代理链路自检 · 真内核 (整片断线认得出/节点断不赖内核/内核重启不误报/与手机实际通断一致)"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: python3 tests/test-proxy-path-realbin.py
+
       - name: "装机取件的错误分类 (下载失败/空产物/内容不符报成三种话; 两个内核对称)"
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: bash tests/test-download-error-classification.sh
