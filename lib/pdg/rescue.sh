@@ -490,7 +490,13 @@ _rescue_status(){
   case "$intent" in
     1) printf "  %-14s %s\n" "用户意图" "enabled";;
     0) printf "  %-14s %s\n" "用户意图" "disabled(主动停用; 升级不会开回来)";;
-    *) printf "  %-14s %s\n" "用户意图" "未记录(从未部署过 —— 下次 pdg update 会按默认启用)";;
+    *) # 与 migrate_rescue_plane 同一条判据: 有监听地址、或来源段内恰有一个本机地址, 更新时才会默认启用
+       local auto=""; [[ -n "$bind" ]] || auto="$(_rescue_bind_from_cidr 2>/dev/null || true)"
+       if [[ -n "$bind" ]] || { [[ -n "$auto" ]] && pdg_rescue_bind_valid "$auto"; }; then
+         printf "  %-14s %s\n" "用户意图" "未记录(从未部署过 —— 下次 pdg update 会按默认启用)"
+       else
+         printf "  %-14s %s\n" "用户意图" "未记录(从未部署过; 定不出监听地址, pdg update 不会启用它)"
+       fi;;
   esac
   printf "  %-14s %s\n" "socket unit"  "$(_rescue_socket_present && echo 已安装 || echo 缺失)"
   # is-enabled 失败时**自己也会打印** "disabled", 再 `|| echo disabled` 就成了两行 ——

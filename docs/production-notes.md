@@ -43,13 +43,11 @@ gvt2.com / gvt3.com / android.com`，`systemctl restart dnsdist` 生效。
 - 回滚：`systemctl stop sing-box && systemctl start sniproxy quic-proxy`。
 - 日志：生产用 `warn`（busy 网关 info 会刷盘）。
 
-## 待办 / 下一步
+## 当时的待办（2026-06，只留作记录，不是现在的计划）
 
-- 把 sing-box 生成器 (`src/pdg/generators/singbox.py`) 改成这套已验证写法（1.12 inbound sniff_override +
-  普通监听，去掉 tproxy），让一键安装与实测一致。
-- Google CDN 域名是手工逐个加（如 `xn--ngstr-lra8j.com`），易漏；考虑迁 **Path B（全代理+国内直连）**
-  从根上免维护。
-- Play「等待中」后续排查。
+- 改 sing-box 生成器：不用做了，sing-box 已退役，当时的 `src/` 也已删除。
+- 迁到 **Path B（全代理+国内直连）**，免得手工逐个补 Google CDN 域名：已做，见下面「阶段二」。
+- Play「等待中」后续排查：这份记录里没有后续。
 
 ---
 

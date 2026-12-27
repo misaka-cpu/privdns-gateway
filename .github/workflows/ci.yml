@@ -1020,6 +1020,10 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-rescue-intent-matrix.py
 
+      - name: "救援状态页的提示 (从没部署过时, 说会不会启用必须与更新时的真实行为一致)"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: bash tests/test-rescue-status-hint.sh
+
       # `.153` 真机一天内撞到三次同一形状: 读不到必需的值时塞个占位符继续走, 下游拿着必然
       # 不成立的东西干活, 界面却一切正常。占位符比"不知道"更糟 —— 它看起来像个答案。
       - name: "缺值必须如实说 (PDG_SERVER_IP fail-closed / DoT 域名不吞成 ? / probe81 两平台公共)"
