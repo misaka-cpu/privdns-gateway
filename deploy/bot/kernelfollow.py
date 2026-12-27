@@ -27,6 +27,7 @@ pdg update 觉得没事, 或者反过来。
   kernelfollow.py set-mode pinned|upstream / set-auto on|off
   kernelfollow.py record --version V --sha S --source upstream|pin [--archive-digest D] [--if-exists]
   kernelfollow.py note --result ok|fail|error|skip --version V [--why W]
+  kernelfollow.py note-tell --version V --why W TEXT  记一次「没做成」并发通知; 同一版同一种原因发成功过就不再发
   kernelfollow.py last-failed --version V           rc 0 = 上次尝试这一版是实质失败(error 那类临时失败不算)
   kernelfollow.py baseline FILE                     rc 0 = 体检结果里至少一项 ok(有东西可对照)
   kernelfollow.py due --published-at T [--days N]   rc 0 已满 N 天 / 3 未满
@@ -237,9 +238,42 @@ def note(result, version, why=""):
     if not os.path.exists(STATE):
         return False
     d = load_state()
+    told = _told(d, version)
     d["last"] = {"at": _iso(), "result": result, "version": version or "",
                  "why": (why or "")[:300]}
+    if told:
+        d["last"]["told"] = told     # 同一版里已经通知过哪几种「没做成」, 中间手动试一次也不清掉
     save_state(d)
+    return True
+
+
+def _told(d, version):
+    last = d.get("last") or {}
+    told = last.get("told")
+    if last.get("version") != version or not isinstance(told, list):
+        return []
+    return [t for t in told if isinstance(t, str)]
+
+
+def why_kind(why):
+    """原因的种类: 第一个冒号或括号之前那一截。后面常带退出码、日志原文、时刻, 每天都不一样。"""
+    return re.split(r"[:：(（]", why or "", maxsplit=1)[0].strip()[:80]
+
+
+def note_tell(version, why, text):
+    """自动换核「没做成」时用: 记下来, 并且同一版、同一种原因只发一次 Telegram。
+
+    自动对 error 不停手(明天可能就好了), 所以一直做不成的机器会每天走到这里 —— 比如建不出隔离
+    网络的容器型 VPS, 以前就每天收到同一条「没换成」。只有**发成功**才记成通知过: 没发出去就记上,
+    等于这件事谁都不知道。返回 True = 这次发了(或试着发了), False = 以前发过, 这次没发。"""
+    note("error", version, why)
+    kind = why_kind(why)
+    if kind in _told(load_state(), version):
+        return False
+    if notify(text) and os.path.exists(STATE):
+        d = load_state()
+        d["last"]["told"] = _told(d, version) + [kind]
+        save_state(d)
     return True
 
 
@@ -719,8 +753,7 @@ def notify(text):
         import healthcheck
         if not healthcheck.ALLOWED:
             return False
-        healthcheck._notify(text)
-        return True
+        return healthcheck._notify(text) is not False      # False = 一个用户都没发到
     except Exception:  # noqa: BLE001
         return False
 
@@ -798,6 +831,8 @@ def main(argv=None):
     a.add_argument("--if-exists", action="store_true")
     a = sp.add_parser("note"); a.add_argument("--result", required=True); a.add_argument("--version", default="")
     a.add_argument("--why", default="")
+    a = sp.add_parser("note-tell"); a.add_argument("--version", required=True); a.add_argument("--why", default="")
+    a.add_argument("text")
     a = sp.add_parser("last-failed"); a.add_argument("--version", required=True)
     a = sp.add_parser("baseline"); a.add_argument("file")
     a = sp.add_parser("due"); a.add_argument("--published-at", required=True)
@@ -846,6 +881,9 @@ def main(argv=None):
             return 0
         if o.cmd == "note":
             note(o.result, o.version, o.why)
+            return 0
+        if o.cmd == "note-tell":
+            print("told" if note_tell(o.version, o.why, o.text) else "quiet")
             return 0
         if o.cmd == "last-failed":
             return 0 if last_failed(o.version) else 1

@@ -245,6 +245,18 @@ nc(28, "不发数据的连接只开 3 条(喂不满上游的计数)", K,
 nc(29, "现网的规则集整份交给新内核", K,
    '"sniffer": sn, "rule-providers": rps,', '"sniffer": sn, "rule-providers": have,', [PY, RB])
 
+# 自动「没做成」: 同一版同一种原因只通知一次
+nc(30, "同样的原因照旧每天发", K,
+   "    if kind in _told(load_state(), version):\n        return False\n", "", [PY, SH])
+nc(31, "没发出去也算通知过", K,
+   "    if notify(text) and os.path.exists(STATE):", "    notify(text)\n    if os.path.exists(STATE):", [PY, SH])
+nc(32, "动过现网内核的也静音", KS, ' && "$KF_TOUCHED" == 0 ]]', ' ]]', [SH])
+nc(33, "不分原因, 一版只发一次", K,
+   '    return re.split(r"[:：(（]", why or "", maxsplit=1)[0].strip()[:80]', '    return "x"', [PY, SH])
+nc(34, "中间试一次就忘了通知过", K,
+   '    if told:\n        d["last"]["told"] = told', '    if False:\n        d["last"]["told"] = told', [PY, SH])
+nc(35, "手动点的也静音", KS, '  if [[ "$KF_VIA" == auto && ', '  if [[ ', [SH])
+
 print("\n" + "═" * 66)
 for num, title, red, det in RESULTS:
     print("%s NC%02d %-36s %s  (%s)" % ("✅" if red else "❌", num, title[:36], red or 0, det))

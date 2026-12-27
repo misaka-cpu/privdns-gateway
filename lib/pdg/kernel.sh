@@ -35,10 +35,11 @@ _kernel_installed(){
 #   原因写进 KF_WHY; KF_KIND 分两类(给"失败过就不自动重试"用, 见 kernelfollow.note):
 #     fail  = 这一版本身的问题(摘要不符 / 不是本机架构 / 自报版本不对 / 手机代理那种连接过不了 / 换核校验没过 / 体检变差 / 没有可对照的体检);
 #     error = 这一次没做成、与版本无关(建不出临时目录 / 下载失败 / 手机代理那种连接的检查没做成 / 体检采不到 / 备份失败 / 记录没写成)。
-KF_WHY=""; KF_KIND=""
+#   KF_TOUCHED=1 = 现网内核已经动过(哪怕后来还原了), 这种每次都要通知, 不参加「同样的原因只说一次」。
+KF_WHY=""; KF_KIND=""; KF_TOUCHED=0
 _kernel_install(){
   local ver="$1" url="$2" asha="$3" arch bindir tmp crc out stash bak="" bsha="" i reg="" regressed=1 nsha
-  arch="$(_kernel_arch)"; bindir="$(_core_bindir)"; KF_WHY=""; KF_KIND=error
+  arch="$(_kernel_arch)"; bindir="$(_core_bindir)"; KF_WHY=""; KF_KIND=error; KF_TOUCHED=0
   if ! tmp="$(_pdg_mktemp_dir)"; then
     KF_WHY="建不出临时目录"; c_y "  $KF_WHY → 未取件, 现有内核一字节未动"; return 1
   fi
@@ -94,6 +95,7 @@ _kernel_install(){
     KF_KIND=error; KF_WHY="备份现有内核失败"; c_y "  $KF_WHY → 中止换核(不在无法回退的前提下装新内核)"; rm -rf "$tmp"; return 1
   fi
   IFS='|' read -r bak bsha <<<"$stash"
+  KF_TOUCHED=1
   if ! _core_swap_verify mihomo "$tmp/mihomo" "$bindir" "$ver"; then
     KF_WHY="换核校验没过(已还原旧核)"; [[ -n "$bak" ]] && rm -f "$bak"; rm -rf "$tmp"; return 1
   fi
@@ -134,6 +136,18 @@ _kernel_note(){   # $1=ok|fail|error|skip|- $2=版本 $3=原因 $4=给 Telegram 
     _kf notify "$4" >/dev/null 2>&1; KF_NOTIFIED=1
   fi
   return 0
+}
+# 每日自动「没做成」(error)明天还会再试, 所以一直做不成的机器天天走到这里。没碰过现网内核的,
+# 同一版同一种原因只发一次(kernelfollow.note_tell)。模块没认这个子命令或记录写不进 → 照旧每次都发。
+_kernel_note_auto_error(){   # $1=版本 $2=原因 $3=给 Telegram 的话
+  local r
+  if [[ "$KF_VIA" == auto && "$KF_NOTIFY" == 1 && "$KF_TOUCHED" == 0 ]] \
+     && r="$(_kf note-tell --version "$1" --why "$2" "$3 每天会再试一次, 同样的原因不再通知; 一直换不上的话可以改回「跟发布」。" 2>/dev/null)"; then
+    KF_NOTIFIED=1
+    [[ "$r" != quiet ]] || echo "  同一版同样的原因已经通知过, 这次不再发 Telegram"
+    return 0
+  fi
+  _kernel_note error "$1" "$2" "$3"
 }
 _kernel_exit_notify(){
   [[ "$KF_NOTIFY" == 1 && "$KF_NOTIFIED" != 1 ]] || return 0
@@ -178,7 +192,7 @@ _kernel_upgrade(){
   if ! rel="$(_kf "${targs[@]}")"; then
     # 查不到上游(网络 / API / 应答不合规)记 error: 与某一版好不好无关, 自动明天照样会再查。
     echo "$rel"; _kernel_ev switch error from="$prev" to="$want" why="${rel#❌ }"
-    _kernel_note error "$want" "${rel#❌ }" "❌ $h 换 mihomo 内核没做成: ${rel#❌ }"
+    _kernel_note_auto_error "$want" "${rel#❌ }" "❌ $h 换 mihomo 内核没做成: ${rel#❌ }。"
     return 1
   fi
   IFS=$'\t' read -r tag _ url asha _ <<<"$rel"
@@ -196,7 +210,9 @@ _kernel_upgrade(){
     return 0
   fi
   _kernel_ev switch "${KF_KIND:-fail}" from="$prev" to="$tag" why="$KF_WHY"
-  _kernel_note "${KF_KIND:-fail}" "$tag" "$KF_WHY" "❌ $h 换 mihomo 内核到 $tag 没成: $KF_WHY。现在跑的仍是 $prev。"
+  local say="❌ $h 换 mihomo 内核到 $tag 没成: $KF_WHY。现在跑的仍是 $prev。"
+  if [[ "$KF_KIND" == error ]]; then _kernel_note_auto_error "$tag" "$KF_WHY" "$say"
+  else _kernel_note "${KF_KIND:-fail}" "$tag" "$KF_WHY" "$say"; fi
   return 1
 }
 

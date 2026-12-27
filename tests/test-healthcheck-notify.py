@@ -80,6 +80,12 @@ def run(replies):
     return list(CALLS)
 
 
+def told(replies):
+    CALLS.clear()
+    REPLIES[:] = list(replies)
+    return hc._notify(TEXT)
+
+
 def per_uid(calls):
     out = {}
     for _m, p in calls:
@@ -125,6 +131,14 @@ check(all(len(v) == 2 for v in g.values()) and len(c) == 4, "每人恰两次")
 print("══ 6. post 回了 None(替身之外的意外)→ 当作没有回应, 不抛 ══")
 c = run([None, None])
 check(len(c) == 2, "每人一次, 没有异常")
+
+print("══ 6b. 返回值: 有没有至少一个人收下(kernelfollow 靠它决定算不算通知过)══")
+R429 = {"ok": False, "error_code": 429}
+for reps, want, why in (([], True, "都收下"), ([R429, {"ok": True}], True, "只有第二个人收下"),
+                        ([{"ok": True}, {}], True, "只有第一个人收下"),
+                        ([REJECT, {"ok": True}, R429], True, "退回纯文本那次收下"), ([R429, R429], False, "都太频繁"),
+                        ([{}, None], False, "都没有回应"), ([REJECT, REJECT, REJECT, REJECT], False, "纯文本也被拒")):
+    check(told(reps) is want, "%s → %s" % (why, want))
 
 print("══ 7. 每轮查出什么 → 发不发(! = 异常  + = 恢复  . = 不发)══")
 import tmpguard  # noqa: E402

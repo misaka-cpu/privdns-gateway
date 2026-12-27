@@ -261,6 +261,40 @@ kf.note("fail", "v1.19.35", "体检变差")
 check(kf.last_failed("v1.19.35") and not kf.last_failed("v1.19.36"), "last_failed 只对同一版成立")
 kf.note("error", "v1.19.35", "下载失败")
 check(not kf.last_failed("v1.19.35"), "error(下载 / API 这类临时失败)不算失败过 —— 自动照样会再试")
+
+# 自动「没做成」: 同一版同一种原因只发一次(note_tell)
+_real_notify, SENT, DELIVER = kf.notify, [], [True]
+kf.notify = lambda t: (SENT.append(t), DELIVER[0])[1]
+for w, k in (("下载失败(curl 退出码 22)", "下载失败"),
+             ("手机代理那种连接的检查没做成: 建不出隔离的网络环境(x)", "手机代理那种连接的检查没做成"),
+             ("换核前的体检采不到", "换核前的体检采不到"), ("查不到上游版本（403）", "查不到上游版本"), ("", "")):
+    check(kf.why_kind(w) == k, "原因种类: %r → %r" % (w[:24], k))
+reset_state()
+kf.set_mode("upstream")
+check(kf.note_tell("v1.19.35", "检查没做成: 12:00:01 a", "甲") is True and SENT == ["甲"], "note_tell 头一次 → 发")
+check(kf.note_tell("v1.19.35", "检查没做成: 12:00:02 b", "乙") is False and SENT == ["甲"], "同一种原因(细节不同)→ 不发")
+check(kf.load_state()["last"]["why"].endswith("02 b") and kf.load_state()["last"]["result"] == "error", "不发也照样记下这一次")
+check(not kf.last_failed("v1.19.35"), "记的是 error, 自动照样会再试")
+check(kf.note_tell("v1.19.35", "下载失败(28)", "丙") is True and kf.note_tell("v1.19.35", "检查没做成: c", "丁") is False
+      and SENT == ["甲", "丙"], "原因变了 → 再发一次; 变回来不再发")
+kf.note("error", "v1.19.35", "检查没做成: 手动试的")
+check(kf.note_tell("v1.19.35", "检查没做成: d", "戊") is False, "中间手动试过一次, 仍记得通知过")
+check(kf.note_tell("v1.19.36", "检查没做成: e", "己") is True, "上游出了新版 → 重新发")
+kf.note("ok", "v1.19.37")
+check("told" not in kf.load_state()["last"], "别的版本的尝试不带着旧账")
+DELIVER[0] = False
+check(kf.note_tell("v1.19.38", "下载失败", "庚") is True and "told" not in kf.load_state()["last"], "没发出去 → 不记成通知过")
+DELIVER[0] = True
+check(kf.note_tell("v1.19.38", "下载失败", "辛") is True and kf.note_tell("v1.19.38", "下载失败", "壬") is False,
+      "第二天补发, 之后才不再发")
+d = kf.load_state()
+d["last"]["told"] = "坏值"
+kf.save_state(d)
+check(kf.note_tell("v1.19.38", "下载失败", "癸") is True, "told 字段坏了 → 当没通知过")
+reset_state()
+check(kf.note_tell("v1.19.38", "下载失败", "子") is True and not os.path.exists(kf.STATE), "没有记录文件 → 照发, 不凭空建文件")
+kf.notify = _real_notify
+kf.set_mode("upstream")
 try:
     kf.note("oops", "v1.19.35")
     bad("不认识的 result 应当被拒")

@@ -59,13 +59,18 @@ def _notify(text):
     调用方又把输出丢进 /dev/null, 于是一条都收不到, 也没人知道。bot 自己的 send / edit 早就有
     这一步回退, 这里补上同一条。
     只在明确的 400 时回退: post 返回 {}(超时、断线)时不知道发没发出去, 再发一次可能让同一条
-    告警收两遍; 429 之类重发也不会好。"""
+    告警收两遍; 429 之类重发也不会好。
+
+    返回有没有至少一个用户确认收下(应答 ok)。"""
+    got = False
     for uid in ALLOWED:
         p = {"chat_id": uid, "text": text, "parse_mode": "HTML", "disable_web_page_preview": True}
         r = bot.post("sendMessage", p) or {}
         if not r.get("ok") and r.get("error_code") == 400:
             p.pop("parse_mode", None)
-            bot.post("sendMessage", p)
+            r = bot.post("sendMessage", p) or {}
+        got = got or bool(r.get("ok"))
+    return got
 
 def main():
     # 凭据判据与 status / doctor / CLI / update 校验门同一份(checks.bot_credentials):

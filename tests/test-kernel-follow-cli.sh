@@ -58,7 +58,7 @@ xt(){
 }
 FNS=(_core_bindir _pdg_sha _core_stash_kernel _core_restore_prev _core_kernel_stable _core_restart_clean
      _core_listeners _core_swap_verify _pdg_mktemp_dir _core_dl_reason _update_core_binary _pdg_module
-     _kf _kernel_arch _kernel_installed _kernel_install _kernel_note _kernel_exit_notify _kernel_host _kernel_upgrade
+     _kf _kernel_arch _kernel_installed _kernel_install _kernel_note _kernel_note_auto_error _kernel_exit_notify _kernel_host _kernel_upgrade
      _kernel_revert _kernel_tick _kernel_status cmd_kernel _pdg_event _kernel_ev)
 : > "$WORK/h.sh"
 miss=""
@@ -139,6 +139,7 @@ def health():
     seq = [l for l in open("$WORK/health.seq").read().splitlines() if l.strip()]
     return json.loads(seq[min(n, len(seq) - 1)])
 def notify(text):
+    if os.path.exists("$WORK/notify.fail"): return False
     open("$WORK/notify.log", "a").write(text + "\n"); return True
 kf._http_get, kf.health, kf.notify = _http_get, health, notify
 sys.exit(kf.main(sys.argv[1:]))
@@ -408,6 +409,44 @@ state upstream true
 rc="$(run _kernel_tick)"
 [[ "$rc" == 0 && "$(binsha)" == "$PIN_BIN" ]] && grep -q '✅' "$WORK/notify.log" 2>/dev/null \
   && ok "满 3 天、没失败过 → 自动换上并通知" || bad "该自动换的时候没换(rc=$rc)"
+
+echo
+echo "══ 10b. 一直做不成的机器: 同一版同一种原因只通知一次(每次 run 当作一天) ══"
+told(){ grep -c . "$WORK/notify.log" 2>/dev/null || true; }
+nonet_tick()( PRE="unshare -U -r $WORK/nonet"; run _kernel_tick )     # 子壳: PRE 不许漏到后面的格子
+LIVE="$WORK/good.json"
+fresh; rm -f "$WORK/notify.fail"; OLD="$(mkold)"; state upstream true; health_seq "$HOK"
+release "$PIN" "$GZ_SHA" false "$(date -u -d '-5 days' +%FT%TZ)"
+rc="$(nonet_tick)"
+[[ "$rc" == 1 && "$(told)" == 1 && "$(binsha)" == "$OLD" ]] && grep -q '建不出隔离的网络环境.*每天会再试一次, 同样的原因不再通知' "$WORK/notify.log" \
+  && ok "第 1 天: 通知, 并说清以后不再重复" || bad "第 1 天不对(rc=$rc, $(told) 条): $(cat "$WORK/notify.log" 2>/dev/null)"
+nonet_tick >/dev/null; rc="$(nonet_tick)"
+[[ "$rc" == 1 && "$(told)" == 1 && "$(field last.result)" == error ]] && grep -q '已经通知过' "$WORK/out" \
+  && ok "第 2、3 天: 照样再试、照样记下, 不再发" || bad "又发了(共 $(told) 条, rc=$rc)"
+[[ "$(n_ev 'event=kernel.switch')" == 3 ]] && ok "事件每天都有(不发通知 ≠ 没有记录)" || bad "事件只有 $(n_ev 'event=kernel.switch') 行"
+mv "$SRV/mihomo-linux-amd64-$PIN.gz" "$WORK/asset.gz"
+run _kernel_tick >/dev/null
+[[ "$(told)" == 2 ]] && grep -q 下载失败 "$WORK/notify.log" && ok "换了一种原因(下载失败)→ 再通知一次" || bad "换了原因却没通知(共 $(told) 条)"
+mv "$WORK/asset.gz" "$SRV/mihomo-linux-amd64-$PIN.gz"
+nonet_tick >/dev/null
+[[ "$(told)" == 2 ]] && ok "两种原因来回出现也不重复发" || bad "来回出现时又发了(共 $(told) 条)"
+rc="$(PRE="unshare -U -r $WORK/nonet"; run _kernel_upgrade --notify)"
+[[ "$rc" == 1 && "$(told)" == 3 ]] && ok "手动点的每次都给结果" || bad "手动的没有结果通知(共 $(told) 条)"
+nonet_tick >/dev/null
+[[ "$(told)" == 3 ]] && ok "手动试过之后, 自动那边仍记得通知过" || bad "手动试一次就把通知过的记录清了(共 $(told) 条)"
+release v1.19.99 "$GZ_SHA" false "$(date -u -d '-5 days' +%FT%TZ)"
+run _kernel_tick >/dev/null
+[[ "$(told)" == 4 ]] && ok "上游又出了新版 → 重新通知" || bad "新版没有通知(共 $(told) 条)"
+fresh; OLD="$(mkold)"; state upstream true; release "$PIN" "$GZ_SHA" false "$(date -u -d '-5 days' +%FT%TZ)"
+: > "$WORK/notify.fail"; nonet_tick >/dev/null; rm -f "$WORK/notify.fail"; nonet_tick >/dev/null; nonet_tick >/dev/null
+[[ "$(told)" == 1 ]] && ok "第一次没发出去 → 第二天补发, 之后才不再发" || bad "没发出去也算通知过了(共 $(told) 条)"
+fresh; OLD="$(mkold)"; state upstream true; health_seq "$HOK"; release "$PIN" "$GZ_SHA" false "$(date -u -d '-5 days' +%FT%TZ)"
+norec='eval "$(declare -f _kf | sed "1s/_kf/_kf0/")"; _kf(){ [[ "$1" == record ]] && return 1; _kf0 "$@"; }; _kernel_tick'
+run "$norec" >/dev/null; run "$norec" >/dev/null
+[[ "$(told)" == 2 && "$(binsha)" == "$OLD" ]] && ok "现网内核动过又换回的(记录写不成)→ 每次都通知" || bad "动过现网内核却没每次通知(共 $(told) 条)"
+fresh; OLD="$(mkold)"; state upstream true; health_seq "$HOK" "$HOK"; release "$PIN" "$GZ_SHA" false "$(date -u -d '-5 days' +%FT%TZ)"
+nonet_tick >/dev/null; rc="$(run _kernel_tick)"
+[[ "$rc" == 0 && "$(told)" == 2 && "$(binsha)" == "$PIN_BIN" ]] && grep -q '✅' "$WORK/notify.log" && ok "后来做成了 → 照样通知换上了" || bad "做成了却没通知(rc=$rc, $(told) 条)"
 
 echo
 echo "══ 11. cmd_kernel: 模式 / 自动 / 用法 ══"
