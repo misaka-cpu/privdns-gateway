@@ -184,6 +184,20 @@ evexists(){ [[ -f "$WORK/rt/evidence.json" ]] && echo 1 || echo 0; }
 b="$(upc)"
 python3 "$CLIENT" --mode udp --port "$DNSP" --qname selftest.example.com >/dev/null 2>&1
 [[ "$(upc)" -gt "$b" ]] && ok "普通上游计数器确实会增长($b→$(upc))" || bad "上游计数器不动 —— 计数不可信"
+# mosdns 一秒没等到应答会把同一个包再发一遍。计数器数的是查询不是包: 同源同内容算一次, 编号不同各算各的。
+b="$(upc)"
+python3 - "$UPPORT" <<'PY'
+import socket
+import sys
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+s.settimeout(5)
+s.connect(("127.0.0.1", int(sys.argv[1])))
+q = b"\x01\x00\x00\x01\x00\x00\x00\x00\x00\x00\x05count\x04test\x00\x00\x01\x00\x01"
+for qid in (b"\x00\x07", b"\x00\x07", b"\x00\x08"):
+    s.send(qid + q)
+    s.recv(512)
+PY
+[[ "$(upc)" -eq $((b+2)) ]] && ok "同一个包重发只算一次, 编号不同的另算" || bad "3 个包(两个相同)数成了 $(( $(upc) - b )), 应为 2"
 b="$(upc)"
 python3 "$CLIENT" --mode dot --port "$DOTP" --sni "$DOT_DOMAIN" --qname "$LABEL.$SUFFIX" >/dev/null 2>&1
 [[ "$(evexists)" == 1 ]] && ok "witness 计数(evidence)确实会产生" || bad "witness 不产生 evidence —— 计数不可信"

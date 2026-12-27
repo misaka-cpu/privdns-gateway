@@ -31,11 +31,25 @@ def qname_of(pkt):
 
 
 def bump(path):
-    """计数用 O_APPEND 追加一行, 不做读-改-写 —— 并发下不会丢。"""
+    """计数用 O_APPEND 追加一行, 不做读-改-写 —— 并发下不会丢。
+    不 fsync: 读计数的是同一台机器上的进程, 写进页缓存就看得到; 而落盘卡两秒, 应答就晚两秒。"""
     with open(path, "a") as f:
         f.write("1\n")
-        f.flush()
-        os.fsync(f.fileno())
+
+
+# mosdns 的 UDP 上游一秒没等到应答就把**同一个包**(同源端口、同编号)再发一遍。那是同一次查询, 只算一次;
+# 不然机器一卡, 「恰好打到上游一次」就数成 3(2026-11-11 CI #595)。编号或源端口不同的照样各算各的。
+RESEND_S = 10.0
+_recent = {}
+
+
+def is_resend(src, pkt):
+    now = time.monotonic()
+    for k in [k for k, t in _recent.items() if now - t > RESEND_S]:
+        del _recent[k]
+    seen = (src, pkt) in _recent
+    _recent[(src, pkt)] = now
+    return seen
 
 
 def main():
@@ -62,9 +76,11 @@ def main():
             continue
         if len(pkt) < 12:
             continue
-        bump(a.count)
+        again = is_resend(src, pkt)
+        if not again:
+            bump(a.count)
         with open(a.log, "a") as f:
-            f.write("%.3f q=%s len=%d\n" % (time.time(), qname_of(pkt), len(pkt)))
+            f.write("%.3f q=%s len=%d%s\n" % (time.time(), qname_of(pkt), len(pkt), " resend" if again else ""))
             f.flush()
 
         if a.mode == "silent":

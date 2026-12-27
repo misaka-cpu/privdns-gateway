@@ -85,11 +85,12 @@ eq "$(bash -c "source '$WORK/harness.sh'; pdg_cache_size 0")" 8192 "标准 cache
 eq "$(bash -c "source '$WORK/harness.sh'; pdg_journald_max 1")" 20M "低内存 journald=20M"
 eq "$(bash -c "source '$WORK/harness.sh'; pdg_journald_max 0")" 50M "标准 journald=50M"
 
+# 先收进变量再找, 不接管道: grep -q 找到就走, sed 还在写就吃 SIGPIPE, pipefail 下整条算失败(偶发红)。
 # ── B. 渲染(install 用同款占位符替换)────────────────────────────────────────
-sed 's/__MOSDNS_CACHE__/2048/' "$ROOT/deploy/mosdns/config.yaml" | grep -q 'size: 2048' && ok "低内存渲染 cache=2048" || bad "低内存 cache 渲染错"
-sed 's/__MOSDNS_CACHE__/8192/' "$ROOT/deploy/mosdns/config.yaml" | grep -q 'size: 8192' && ok "标准渲染 cache=8192" || bad "标准 cache 渲染错"
-sed 's/__JOURNALD_MAXUSE__/20M/' "$ROOT/deploy/firewall/journald-50-pdg.conf" | grep -q 'SystemMaxUse=20M' && ok "低内存渲染 journald=20M" || bad "journald 渲染错"
-sed 's/__JOURNALD_MAXUSE__/50M/' "$ROOT/deploy/firewall/journald-50-pdg.conf" | grep -q 'SystemMaxUse=50M' && ok "标准渲染 journald=50M" || bad "journald 渲染错"
+grep -q 'size: 2048' <<<"$(sed 's/__MOSDNS_CACHE__/2048/' "$ROOT/deploy/mosdns/config.yaml")" && ok "低内存渲染 cache=2048" || bad "低内存 cache 渲染错"
+grep -q 'size: 8192' <<<"$(sed 's/__MOSDNS_CACHE__/8192/' "$ROOT/deploy/mosdns/config.yaml")" && ok "标准渲染 cache=8192" || bad "标准 cache 渲染错"
+grep -q 'SystemMaxUse=20M' <<<"$(sed 's/__JOURNALD_MAXUSE__/20M/' "$ROOT/deploy/firewall/journald-50-pdg.conf")" && ok "低内存渲染 journald=20M" || bad "journald 渲染错"
+grep -q 'SystemMaxUse=50M' <<<"$(sed 's/__JOURNALD_MAXUSE__/50M/' "$ROOT/deploy/firewall/journald-50-pdg.conf")" && ok "标准渲染 journald=50M" || bad "journald 渲染错"
 grep -q '__MOSDNS_CACHE__' "$ROOT/deploy/mosdns/config.yaml" && ok "模板用占位符(未写死)" || bad "模板未用占位符"
 
 # ── C. 迁移(旧装: 已渲染成 8192 的配置 + 50M journald)──────────────────────
