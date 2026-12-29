@@ -343,6 +343,72 @@ else:
             re.search(r"^        if:\s*always\(\)", _s, re.M) for _s in _cl)
         else "%s 的污染检查没挂 if: always() —— 测试红了就不清场" % _J)
 
+print()
+print("== 9. 拆开的 job 不许漏跑 ==")
+# lint 断成了 lint / lint-2, 串行 E2E 分成了两组。拆开以后最怕的是「少跑了还绿」, 四种形态各盯一条。
+_LINT = ("lint", "lint-2")
+_READY = "steps.ready.outcome == 'success'"
+_gone = [j for j in _LINT if j not in jobs]
+if _gone:
+    bad("workflow 里找不到 job: %s" % "、".join(_gone))
+else:
+    _setup = {}
+    for _j in _LINT:
+        _st = _steps(jobs[_j])
+        _at = [k for k, (s, _) in enumerate(_st) if re.search(r"^        id: ready\s*$", s, re.M)]
+        # ready 不在, steps.ready.outcome 就是空串: 后面每一步都跳过, 而 job 是绿的。
+        if len(_at) != 1:
+            bad("%s 里 `id: ready` 有 %d 个, 该恰好 1 个 —— 少了它, 后面的步骤全跳过、job 照样绿" % (_j, len(_at)))
+            continue
+        _setup[_j] = [_run_body(s) for s, _ in _st[:_at[0]]]
+        _miss = [n for s, n in _st[_at[0] + 1:] if _READY not in s or "!cancelled()" not in s]
+        _early = [n for s, n in _st[:_at[0] + 1] if _READY in s]
+        (ok if not _miss and not _early else bad)(
+            "%s: ready 之后 %d 步都带那条条件, 之前的都不带" % (_j, len(_st) - _at[0] - 1) if not _miss and not _early
+            else "%s 这些步骤的条件不对: %s" % (_j, "、".join((_miss + _early)[:5])))
+    if len(_setup) == 2:
+        (ok if _setup["lint"] == _setup["lint-2"] and _setup["lint"] else bad)(
+            "lint 与 lint-2 的准备步骤逐字相同" if _setup["lint"] == _setup["lint-2"]
+            else "lint 与 lint-2 的准备步骤不一样了 —— 两段的测试前提就对不上")
+    _seen, _twice = {}, []
+    for _j in _LINT:
+        for _s, _n in _steps(jobs[_j]):
+            _b = _run_body(_s).strip()
+            if re.search(r"tests/", _b) and "tests/install-" not in _b and "mosdns-artifact-name" not in _b:
+                if _b in _seen:
+                    _twice.append("%s(%s 与 %s)" % (_n[:30], _seen[_b], _j))
+                _seen[_b] = _j
+    (ok if not _twice else bad)("lint 两段合起来 %d 条测试命令, 没有登记两遍的" % len(_seen) if not _twice
+                                else "同一条测试命令登记了两遍, 白跑: %s" % "、".join(_twice))
+
+_sj = jobs.get("e2e-serial", "")
+_groups = [re.findall(r"e2e-[\w-]+\.sh", g) for g in re.split(r"^          - group:", _sj, flags=re.M)[1:]]
+_groups = [[x for x in g if x != "e2e-serial-hermetic.sh"] for g in _groups]
+_flat = [x for g in _groups for x in g]
+if len(_groups) < 2 or not all(_groups):
+    bad("e2e-serial 里读不出两组脚本(实得 %d 组) —— 判据失效" % len(_groups))
+else:
+    _dup9 = sorted({x for x in _flat if _flat.count(x) > 1})
+    (ok if not _dup9 else bad)("串行 E2E 分 %d 组共 %d 支, 没有重复" % (len(_groups), len(_flat)) if not _dup9
+                               else "串行 E2E 有脚本分到两组: %s" % "、".join(_dup9))
+    # 这三支真的互相踩过(前一支留下的二进制让后一支装不上), 串行 job 就是为它们立的: 分到两个容器里就看不出来了。
+    _trio = ["e2e-cross-version-rollback.sh", "e2e-install.sh", "e2e-update.sh"]
+    _home = [[x for x in g if x in _trio] for g in _groups]
+    (ok if _trio in _home else bad)("互相踩过的三支在同一组里, 次序是 跨版本回滚 → 装机 → 更新" if _trio in _home
+                                    else "互相踩过的三支不在同一组, 或次序变了: %s" % _home)
+    (ok if re.search(r"PDG_SERIAL_SCRIPTS: \$\{\{ matrix\.scripts \}\}", _sj) else bad)("每组跑的就是自己那份清单(matrix.scripts)")
+
+# 容器里装包是整轮最早的一步, 镜像站给一次坏包整轮就红(2026-12-28 出过)。
+_cj = [j for j, t in jobs.items() if re.search(r"^    container:", t, re.M)]
+_raw = []
+for _j in _cj:
+    for _s, _n in _steps(jobs[_j]):
+        _b = _run_body(_s)
+        if "apt-get install" in _b and not ("for n in 1 2 3" in _b and "&& break" in _b and "exit 1" in _b):
+            _raw.append("%s: %s" % (_j, _n))
+(ok if _cj and not _raw else bad)("%d 个容器 job 装包都会自己再试, 试满就判失败" % len(_cj) if _cj and not _raw
+                                  else "这些装包步骤一次没成就整个红: %s" % "、".join(_raw or ["(找不到容器 job)"]))
+
 
 total = PASS[0] + FAIL[0]
 print("\n断言 %d 项: 通过 %d, 失败 %d" % (total, PASS[0], FAIL[0]))
