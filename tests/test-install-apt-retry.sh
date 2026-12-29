@@ -5,6 +5,7 @@
 set -uo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 W="$(mktemp -d)"; trap 'rm -rf "$W"' EXIT
+export W
 pass=0; nfail=0
 ok(){ echo "[OK]   $1"; pass=$((pass+1)); }
 bad(){ echo "[FAIL] $1"; nfail=$((nfail+1)); }
@@ -24,7 +25,7 @@ STUB
 printf '#!/bin/sh\necho "$1" >> "$W/sleeps"\n' > "$W/bin/sleep"; chmod 755 "$W/bin/"*
 run(){ # run <函数> <哪一步坏> <坏几次> → rc; 在 set -e 下跑, 与 install.sh 同条件
   : > "$W/calls"; : > "$W/sleeps"
-  W="$W" FAIL_AT="$2" FAIL_N="$3" PATH="$W/bin:$PATH" bash -c 'set -euo pipefail; . "$W/fn.sh"; retry3 '"$1"' || exit $?; echo 走到后面' > "$W/out" 2>&1; rc=$?
+  FAIL_AT="$2" FAIL_N="$3" PATH="$W/bin:$PATH" bash -c 'set -euo pipefail; . "$W/fn.sh"; retry3 '"$1"' || exit $?; echo 走到后面' > "$W/out" 2>&1; rc=$?
   calls="$(tr '\n' ' ' < "$W/calls")"; sleeps="$(tr '\n' ' ' < "$W/sleeps")"
 }
 run _apt_deps install 0
