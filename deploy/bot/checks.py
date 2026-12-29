@@ -1910,6 +1910,28 @@ def _probe_upstream(addr):
     ms = int((time.monotonic() - t0) * 1000)
     return (addr, ms if ok else None, note or ("不可达/超时" if not ok else ""))
 
+# 近 1h 的 mosdns 日志怎么算: 一次查询同时问两个上游(concurrent: 2), 所以要分清两种行(v5.3.4 实测):
+#   · 单个上游没答 / 拒绝 → 只记 `upstream error`; 另一个答上了, 手机没感觉;
+#   · 问的都没答上        → 另记一行 `entry err`, 手机收到的是解析失败。
+# `entry err` 里还混着客户端自己先断开的(connection ctx canceled), 那不是解析失败, 不算。
+# 上游都回 SERVFAIL 时 mosdns 一行不记, 这里看不出来。两种行都带完整域名: 只数次数, 原文不带出去。
+_UPERR_GROUPS = {"remote_upstream": "国际", "local_upstream": "国内", "unlock_upstream": "解锁"}
+_UPERR_WARN = 20   # 同一组上游近 1h 出错到这个数才黄
+_NOANS_WARN = 3    # 近 1h 没解析出来的查询到这个数才黄
+_NOANS_ERRS = ("all upstream servers failed", "context deadline exceeded")
+
+def _mosdns_errors(log):
+    """返回 ({组名: 上游出错次数}, 没解析出来的查询次数)。"""
+    groups, noans = {}, 0
+    for ln in log.splitlines():
+        f = ln.split("\t")                                  # 时刻 级别 插件名 消息 {json}
+        if "upstream error" in ln:                          # 行形变了也照数, 只是归不了组
+            g = _UPERR_GROUPS.get(f[2], "其它") if len(f) >= 4 else "其它"
+            groups[g] = groups.get(g, 0) + 1
+        elif "entry err" in ln and any(e in ln for e in _NOANS_ERRS):
+            noans += 1
+    return groups, noans
+
 def check_deep_upstreams():
     rank = {"ok": 0, "warn": 1, "fail": 2}; level = "ok"; parts = []
     for name, tag in (("国际remote", "remote_upstream"), ("国内local", "local_upstream")):
@@ -1929,10 +1951,17 @@ def check_deep_upstreams():
             if bad:
                 level = max(level, "warn", key=rank.get); seg += f" ⚠️挂:{'; '.join(bad)}"
             parts.append(seg)
-    _, log, _ = _run(["journalctl", "-u", "mosdns", "--since", "-1h", "--no-pager", "-o", "cat"], t=8)
-    nerr = log.count("upstream error")
-    if nerr:
-        parts.append(f"近1h上游错误 {nerr} 次")
+    rc, log, _ = _run(["journalctl", "-u", "mosdns", "--since", "-1h", "--no-pager", "-o", "cat"], t=8)
+    groups, noans = _mosdns_errors(log)
+    if rc != 0:                                             # 没读到 ≠ 没出错
+        parts.append("近1h的 mosdns 日志没读到, 不知道上游出没出错"); level = max(level, "warn", key=rank.get)
+    if groups:
+        parts.append("近1h上游错误 %d 次(%s)%s" % (
+            sum(groups.values()), "、".join("%s %d" % kv for kv in sorted(groups.items())),
+            "" if noans else ", 没看到查询因此解析失败"))
+    if noans:
+        parts.append(f"近1h有 {noans} 次查询没解析出来")
+    if noans >= _NOANS_WARN or max(groups.values(), default=0) >= _UPERR_WARN:
         level = max(level, "warn", key=rank.get)
     return (level, "DNS 上游探测", " ; ".join(parts))
 
