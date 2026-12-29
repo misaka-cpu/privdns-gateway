@@ -18,6 +18,7 @@
 七格:
   ① 删掉更新前的完整性预检      —— 回到"做完一遍再回滚"的循环
   ② 把预检挪到快照之后          —— 位置错了等于没有(副作用已经发生)
+  ⑰⑱ --to 那条路删掉 / 挪后预检 —— 它是另一处调用, 普通更新的用例看不到
   ③ 缺文件从 fail 降成 warn     —— doctor 不再把"核心文件不在"当故障
   ④ check_mosdns_binary 移出 ALL —— 判据还在, 但永远不会跑
   ⑤ shell 假桩重新被接受        —— 短路只比自报版本, 内容无人管
@@ -110,13 +111,23 @@ PRE_CALL = '''      if [[ "$_rel" == behind ]] && ! _update_mosdns_preflight; th
         return 1
       fi
 '''
+PRE_CALL_TO = '''    if [[ "$_rel_to" == behind ]] && ! _update_mosdns_preflight; then
+      return 1
+    fi
+'''
+# 快照真的建完之后那一处。第一版的 ② 插在提示文字与 cmd_snapshot 之间: 那里还没有任何副作用,
+# 只有按行号判的那条断言会红, 而它后来被 --to 那处调用挡住, ② 就一条都不红了。
+AFTER_SNAP = '  local snap_dir="$_PDG_SNAP_CREATED"'
 MUT = [
     ("① 删掉更新前的完整性预检", PDG, [(PRE_CALL, "", 1)], [T_PRE]),
     # 位置错了等于没有: 副作用已经发生, 剩下的只是"做完再退回来"
     ("② 把预检挪到快照之后", PDG,
      [(PRE_CALL, "", 1),
-      ('  c_g "更新前留快照…"\n',
-       '  c_g "更新前留快照…"\n  _update_mosdns_preflight || return 1\n', 1)], [T_PRE]),
+      (AFTER_SNAP, "  _update_mosdns_preflight || return 1\n" + AFTER_SNAP, 1)], [T_PRE]),
+    ("⑰ --to 那条路删掉预检", PDG, [(PRE_CALL_TO, "", 1)], [T_PRE]),
+    ("⑱ --to 那条路把预检挪到快照之后", PDG,
+     [(PRE_CALL_TO, "", 1),
+      (AFTER_SNAP, '  if (( _to_given )); then _update_mosdns_preflight || return 1; fi\n' + AFTER_SNAP, 1)], [T_PRE]),
     ("③ 缺文件从 fail 降成 warn", CHK,
      [('        # mosdns 是必需运行组件: 它的二进制读不到不是"存疑", 是这台机器有问题。\n'
        '        return ("fail", name, "读不到 %s(%s)" % (b, e.strerror or e.errno))',

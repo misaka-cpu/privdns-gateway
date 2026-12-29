@@ -27,6 +27,8 @@ source "$ROOT/tests/repoguard.sh"
 
 sed -n '/^cmd_update(){/,/^}/p'                   "$(bash "$ROOT/tests/pdg-source-lib.sh" path "$ROOT")" >  "$WORK/upd.sh"
 sed -n '/^_update_release_relation(){/,/^}/p'     "$(bash "$ROOT/tests/pdg-source-lib.sh" path "$ROOT")" >> "$WORK/upd.sh"
+sed -n '/^_update_pin_resolve(){/,/^}/p'          "$(bash "$ROOT/tests/pdg-source-lib.sh" path "$ROOT")" >> "$WORK/upd.sh"
+sed -n '/^_update_pin_still(){/,/^}/p'            "$(bash "$ROOT/tests/pdg-source-lib.sh" path "$ROOT")" >> "$WORK/upd.sh"
 # 预检的依赖来源现在由 _pdg_entry_libdir 回答(它又用 _pdg_entry_src)。两个都要抽**产品原文**
 # 进来 —— 不给的话它们在这个外壳里是 command not found, 预检会一律走"入口副本核不过"那条
 # 退出码 12, 每一格都变成红的, 而红的原因与被测判据无关。
@@ -64,14 +66,16 @@ echo
 echo "══ 2. 预检在**真实调用顺序**里位于第一次副作用之前 ══"
 # 只测一个孤立 helper 是不够的 —— 要证明的是它在 cmd_update 里被调用的位置。
 posn(){ grep -n "$1" "$WORK/upd.sh" 2>/dev/null | head -1 | cut -d: -f1; }
-P_PRE="$(posn '_update_mosdns_preflight')"
+# 普通更新与 --to 各调用一次预检。要的是**最后**那一处也在副作用之前: 只看第一处的话,
+# 量到的是 --to 那条路, 普通更新那处挪到哪里都是绿的。
+P_PRE="$(grep -n '_update_mosdns_preflight' "$WORK/upd.sh" 2>/dev/null | tail -1 | cut -d: -f1)"
 P_SNAP="$(posn '更新前留快照')"
 P_RESET="$(posn 'reset --hard -q')"
 P_INST="$(posn 'pdg_install_runtime_modules')"
 P_MIG="$(posn 'bash /usr/local/bin/pdg __migrate')"
 P_SVC="$(posn 'systemctl daemon-reload')"
 if [[ -n "$P_PRE" ]]; then
-  ok "cmd_update 里调用了预检(第 $P_PRE 行)"
+  ok "cmd_update 里调用了预检(最后一处在第 $P_PRE 行)"
   for pair in "快照:$P_SNAP" "reset:$P_RESET" "装文件:$P_INST" "迁移:$P_MIG" "服务:$P_SVC"; do
     nm="${pair%%:*}"; ln="${pair#*:}"
     if [[ -n "$ln" && "$P_PRE" -lt "$ln" ]]; then ok "预检在「$nm」之前($P_PRE < $ln)"
@@ -292,6 +296,18 @@ r=$(run bogus); rc="${r%%|*}"; out="${r#*|}"
 grep -q 'mosdns' <<<"$out" && ok "具名指出是 mosdns" || bad "没点名: $(tail -2 <<<"$out")"
 grep -q '✅ 已更新' <<<"$out" && bad "冒充已更新" || ok "没冒充已更新"
 nofx "预检拒绝"
+
+echo "══ 3C. 钉版更新(--to)同样先问预检 ══"
+# --to 走的是另一处调用。它漏掉或挪到快照之后, 上面那一节完全看不出来。
+if [[ -x "$REALBIN" ]]; then
+  r=$(run real "--to v2.0.0"); rc="${r%%|*}"; out="${r#*|}"
+  { [[ "$rc" == 0 ]] && did_reset && side SNAPSHOT; } && ok "--to: 二进制合法 → 正常进入更新" \
+    || bad "--to: 合法却没走完(rc=$rc): $(tail -3 <<<"$out")"
+fi
+r=$(run bogus "--to v2.0.0"); rc="${r%%|*}"; out="${r#*|}"
+[[ "$rc" != 0 ]] && ok "--to: 钉值对不上 → rc 非 0(实得 $rc)" || bad "--to: 钉值对不上却 rc=0"
+grep -q '更新前自检: mosdns' <<<"$out" && ok "--to: 是预检拒绝的(不是别的门)" || bad "--to: 不是预检拒绝的: $(tail -2 <<<"$out")"
+nofx "--to 预检拒绝"
 
 echo "══ 4. 关系门优先于预检: ahead/diverged 仍由关系门拒绝 ══"
 for spec in "ahead:main:领先" "diverged:side:分叉"; do
