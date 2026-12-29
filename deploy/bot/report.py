@@ -3,7 +3,7 @@
 默认**脱敏**(隐藏 TG token / 代理密码 / uuid / server/user/id / 出口链接), 写到
 /opt/pdg-bot/pdg-report-YYYYmmdd-HHMMSS.txt (权限 600)。
   pdg report               默认脱敏
-  pdg report --redact-ip   额外隐藏公网 IP / 内网 CIDR / DoT 域名(贴公开 issue 用)
+  pdg report --redact-ip   额外隐藏公网 IP / 内网 CIDR / DoT 域名, 以及日志里手机查过的域名和来源地址(贴公开 issue 用)
   pdg report --full        不脱敏(仅本机查看, 含真实 IP/域名)"""
 import os, re, sys, ipaddress, subprocess, datetime
 
@@ -60,6 +60,42 @@ def redact_ip(s):
         return "[REDACTED_IP]"
     return re.sub(r'\b\d{1,3}(?:\.\d{1,3}){3}\b', _repl, s)
 
+# 日志段另有一层: mosdns 出错的行带着手机查的域名和手机地址, mihomo 连不上的行带着「来源 --> 目标」和命中的规则。
+# 这些都是「这台手机去过哪」; 来源又是私网地址, 上面 redact_ip 有意留着私网地址, 盖不住。
+# 所以日志段反过来: 凡是像域名、像 IP 的都盖掉, 只放过下面这些。
+# 一律按 ASCII 认边界(re.A): 不然「域名example.com不通」这种中文挨着的认不出来, 就漏过去了。
+_LOG_KEEP_HOST = {"api.telegram.org"}
+_LOG_KEEP_SUFFIX = {"service", "timer", "socket", "yaml", "yml", "json", "txt", "conf", "pem", "log",
+                    "go", "mmdb", "dat", "db", "lock", "env", "tmp"}
+_PATH_KEEP_SUFFIX = {"py", "sh", "d"}               # 只在绝对路径里放过: 单独出现时它们也可能是域名后缀
+_LOG_FIELD = re.compile(r'("(?:qname|client)"\s*:\s*)"[^"]*"')
+_LOG_CONN = re.compile(r'(?<!\S)\S+(\s-->\s)(?:\[[^\]\s]*\]|[^\s:]+)')
+_LOG_IP4 = re.compile(r'(?<![\w.])\d{1,3}(?:\.\d{1,3}){3}(?!\.?\w)', re.A)
+_LOG_IP6 = re.compile(r'(?<![\w:.])[0-9A-Fa-f]*:[0-9A-Fa-f:]*:[0-9A-Fa-f:.]*(?![\w:])', re.A)
+_LOG_HOST = re.compile(r'(?<![\w.-])(?:[A-Za-z0-9_](?:[\w-]*[A-Za-z0-9])?\.)+'
+                       r'[A-Za-z](?:[A-Za-z0-9-]*[A-Za-z0-9])(?![A-Za-z0-9-])', re.A)
+
+def redact_log(s):
+    """盖掉日志段里的域名与地址(--redact-ip 才用)。认不准的按要盖处理。"""
+    def _ip(m):
+        try:
+            a = ipaddress.ip_address(m.group(0))
+        except ValueError:
+            return m.group(0)
+        return m.group(0) if a.is_loopback or a.is_unspecified or str(a) in _KEEP_IP else "[REDACTED_IP]"
+
+    def _host(m):
+        h = m.group(0)
+        word = re.split(r'[\s"\'(\[=,]', m.string[:m.start()])[-1]       # 它所在那一串的开头
+        keep = _LOG_KEEP_SUFFIX | (_PATH_KEEP_SUFFIX if word.startswith("/") else set())
+        if h.lower() in _LOG_KEEP_HOST or h.rsplit(".", 1)[1].lower() in keep:
+            return h
+        return "[REDACTED_DOMAIN]"
+
+    s = _LOG_FIELD.sub(r'\1"[REDACTED]"', s)
+    s = _LOG_CONN.sub(r'[REDACTED]\1[REDACTED]', s)
+    return _LOG_HOST.sub(_host, _LOG_IP6.sub(_ip, _LOG_IP4.sub(_ip, s)))
+
 def run(cmd, t=15):
     try:
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=t)
@@ -110,9 +146,10 @@ def main():
     if fw_rc != 0:
         fw = run(["nft", "list", "chain", "inet", "filter", "input"])
     parts.append(section("防火墙 input 链", fw))
+    logs = run(["journalctl", "-u", "pdg-bot", "-u", "mosdns", "-u", "mihomo",
+                "-n", "80", "--no-pager", "-o", "short-iso"], t=20)
     parts.append(section("最近日志 (pdg-bot / mosdns / mihomo, 80 行)",
-                         run(["journalctl", "-u", "pdg-bot", "-u", "mosdns", "-u", "mihomo",
-                              "-n", "80", "--no-pager", "-o", "short-iso"], t=20)))
+                         redact_log(logs) if rip and not full else logs))
 
     text = "".join(parts)
     if not full:
@@ -130,7 +167,7 @@ def main():
         print("   ⚠️ 此文件含真实 IP/域名等, 仅供本机查看, 别直接外发。")
     else:
         print("   已隐藏 token/密码/uuid/出口链接。" +
-              ("公网 IP/内网段/DoT 域名也已打码。" if rip
+              ("公网 IP/内网段/DoT 域名, 日志里查过的域名和来源地址也已打码。" if rip
                else "贴公开 issue 前建议加 --redact-ip 连 IP/域名一起隐藏。"))
 
 if __name__ == "__main__":
