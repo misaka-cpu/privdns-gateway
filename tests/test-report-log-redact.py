@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""`pdg report --redact-ip` 的日志段不许带出「这台手机去过哪」。
+"""`pdg report --redact-ip` 不许带出「这台手机去过哪」, 也不许带出主机名、用户自己的域名和公网 IPv6。
 
 以前它只盖公网 IP、内网段和 DoT 域名; 日志段里 mosdns 出错的行带着手机查的域名和手机地址,
 mihomo 连不上的行带着「来源 --> 目标」, 都原样留着 —— 而提示语正是叫人加上它再贴公开 issue。
 
 下面 mosdns / mihomo 的行形取自钉定版本真跑出来的日志, 只换了域名和地址。
+自检段会点名用户的域名: 分流规则被抢先匹配时、内网面板与反代对不上时。文案照抄 checks.py。
 """
+import ast
 import importlib.util as u
+import json
 import os
 import sys
 import time
@@ -40,6 +43,7 @@ LINES = {
     "中文挨着域名": H + "pdg-bot[13]: 域名secret-site.example不通, 已移除「nas-home.example.net」",
     "网址": H + "pdg-bot[13]: GET https://user.secret-site.example/path/config.yaml 失败",
     "路径里的域名": H + "pdg-bot[13]: 读不到 /root/.acme.sh/nas-home.example.net_ecc/fullchain.cer",
+    "带前导点或通配的域名": H + "pdg-bot[13]: 规则 .secret-site.example 与 +.secret-site.example、*.nas-home.example.net 已加",
     "后缀像脚本的域名": H + "pdg-bot[13]: 规则 secret-site.sh 已加",
 }
 for name, ln in LINES.items():
@@ -67,7 +71,23 @@ TMP = tmpguard.mkdtemp()
 report.os = types.SimpleNamespace(
     open=lambda p, *a, **k: os.open(os.path.join(TMP, os.path.basename(p)), *a, **k),
     fdopen=os.fdopen, O_WRONLY=os.O_WRONLY, O_CREAT=os.O_CREAT, O_TRUNC=os.O_TRUNC)
-report.run = lambda cmd, t=15: "\n".join(LINES.values()) if cmd[0] == "journalctl" else "监听 10.9.8.1:7893 (stub)"
+DOCTOR = json.dumps([
+    {"level": "warn", "check": "分流优先级", "detail": "有 2 条域名规则被你自己**更靠前**的另一条规则抢先匹配, 当前无法生效(不是自动规则): "
+     "secret-site.example 本该走 hk, 实际走 DIRECT; .nas-home.example.net 本该走 hk, 实际走 DIRECT。删掉其中一条即可。"},
+    {"level": "fail", "check": "内网面板: 反代路由对账", "detail": "上游对不上: nas-home.example.net(反代→http://192.168.100.10:80, 表→http://192.168.100.11:80)。跑 sudo pdg lan render 后重启 pdg-lan。"},
+    {"level": "ok", "check": "国内解析", "detail": "www.qq.com → 203.0.113.80; 见 docs/design-lan-panels.md, lib/versions.sh, geosite_cn.txt"}],
+    ensure_ascii=False, indent=2)
+
+
+def fake_run(cmd, t=15):
+    if cmd[0] == "journalctl":                       # 真的 journalctl 加了 --no-hostname 才不写主机名
+        s = "\n".join(LINES.values())
+        return s.replace("+0800 gw ", "+0800 ") if "--no-hostname" in cmd else s.replace("+0800 gw ", "+0800 my-gateway ")
+    return {"hostname": "my-gateway", "python3": DOCTOR}.get(
+        cmd[0], "监听 10.9.8.1:7893 [::]:853 [2001:db8:5::9]:41641 [fe80::1:2ff:fe03:4]%eth0:546 (stub)")
+
+
+report.run = fake_run
 report.run_rc = lambda cmd, t=15: (0, "ip saddr 10.9.8.0/24 accept")
 report.checks = types.SimpleNamespace(
     _cert_path=lambda: "/x/fullchain.pem", _dot_domain=lambda: "dot.example", _cert_cn=lambda: "dot.example",
@@ -87,9 +107,30 @@ def collect(*args):
 body = collect("--redact-ip")
 t("整份报告(--redact-ip)里一处都没有", not [x for x in SECRET if x in body], [x for x in SECRET if x in body])
 t("整份报告(--redact-ip): 监听端口那段照旧", "监听 10.9.8.1:7893" in body, body[:300])
-t("默认模式不动日志段", LINES["mihomo 按域名连不上"] in collect())
-t("--full 不动日志段", LINES["mosdns 没解析出来"] in collect("--full"))
-t("--full 压过 --redact-ip(仅本机看)", LINES["mosdns 没解析出来"] in collect("--full", "--redact-ip"))
+t("整份报告(--redact-ip): 主机名一处都没有(开头与每行日志)", "my-gateway" not in body, [l for l in body.splitlines() if "my-gateway" in l][:2])
+t("整份报告(--redact-ip): 公网与链路本地 IPv6 都盖住, [::] 照旧", "fe80" not in body and "[::]:853" in body, body[-400:])
+t("自检段: 两类点名都盖住, 其余读得懂", all(w in body for w in (
+    "[REDACTED_DOMAIN] 本该走 hk, 实际走 DIRECT", "[REDACTED_DOMAIN](反代→http://192.168.100.10:80, 表→http://192.168.100.11:80)", "分流优先级")), body[:900])
+t("自检段: 探测目标与文件名照旧", all(w in body for w in ("www.qq.com →", "design-lan-panels.md", "versions.sh", "geosite_cn.txt")), body[:900])
+NAMES = set()
+tree = ast.parse((ROOT / "deploy/bot/checks.py").read_text(encoding="utf-8"))
+docs = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef))
+        and isinstance(n.body[0], ast.Expr)}
+for n in ast.walk(tree):
+    if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs:
+        NAMES |= {m.group(0) for m in report._LOG_HOST.finditer(n.value)}
+gone = sorted(x for x in NAMES if report.redact_doctor("见 " + x) != "见 " + x)
+t("checks.py 里写死的 %d 个域名 / 文件名都看得到(新添的要加进 _DOCTOR_KEEP_HOST)" % len(NAMES), len(NAMES) > 20 and not gone, gone)
+
+
+def G(s):
+    return s.replace("+0800 gw ", "+0800 my-gateway ")
+
+
+for name, args in (("默认模式", ()), ("--full", ("--full",)), ("--full 压过 --redact-ip(仅本机看)", ("--full", "--redact-ip"))):
+    b = collect(*args)
+    t(name + ": 日志段、自检段、主机名都照旧", G(LINES["mihomo 按域名连不上"]) in b and G(LINES["mosdns 没解析出来"]) in b
+      and "主机: my-gateway" in b and "secret-site.example 本该走 hk" in b and "2001:db8:5::9" in b, b[:300])
 
 print("────────────────────────────────────────")
 print("通过 %d, 失败 %d" % (P[0], F[0]))
