@@ -28,6 +28,23 @@ c_g(){ echo -e "\033[1;32m[*]\033[0m $*"; }
 c_y(){ echo -e "\033[1;33m[!]\033[0m $*"; }
 die(){ echo -e "\033[1;31m[x]\033[0m $*" >&2; exit 1; }
 
+# 装系统包: 没成就整条再来, 最多 3 次(隔 5 秒、10 秒)。镜像站偶尔会给到大小对不上的包(正在同步、边缘缓存坏了),
+# 过几秒再取多半就好。apt 自己的 Acquire::Retries 管不了这种错: Debian 12 的 apt 2.6.1 实测, 设成 3 也只取一次就退出。
+# 已经下好并核对过的包留在 apt 缓存里, 再来一次只补没拿到的。三次都不成就把最后一次的退出码带出去。
+retry3(){   # $@ = 要重跑的命令(函数)
+  local n rc=0
+  for n in 1 2 3; do
+    rc=0; "$@" || rc=$?
+    (( rc == 0 )) && return 0
+    (( n < 3 )) || break
+    c_y "装系统包没成(第 $n 次, 退出码 $rc), $(( n * 5 )) 秒后再试…"
+    sleep $(( n * 5 ))
+  done
+  return "$rc"
+}
+_apt_git(){ apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git; }
+_APT_HINT="装系统包试了 3 次都没成(原因见上面 apt 的报错)。多半是软件源一时有问题, 过一会儿重跑本脚本即可。"
+
 # 交互读取一行到指定变量, 撞 EOF / 无可用终端时回落到默认值 —— 绝不触发 errexit。
 # 用法: ask <变量名> <提示语> [默认值]
 # 为什么每次新开 /dev/tty: 自举把 fd 0 绑成某一个 /dev/tty 打开描述(见下方 exec ... < /dev/tty),
@@ -123,7 +140,7 @@ esac
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd || echo /nonexistent)"
 if [[ ! -f "$SRC/deploy/mosdns/config.yaml" ]]; then
   c_g "未在仓库目录内运行 → 自动拉取 privdns-gateway…"
-  command -v git >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git; }
+  command -v git >/dev/null || retry3 _apt_git || die "$_APT_HINT"
   DEST=/opt/privdns-gateway
   if [[ ! -d "$DEST/.git" ]]; then
     rm -rf "$DEST"; git clone -q "$REPO_URL" "$DEST"
@@ -138,7 +155,7 @@ if [[ ! -f "$SRC/deploy/mosdns/config.yaml" ]]; then
 fi
 REPO_DIR="$SRC"
 if [[ -d "$REPO_DIR/.git" && "${PDG_TAG_BOOTSTRAPPED:-}" != "1" ]]; then
-  command -v git >/dev/null || { apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq git; }
+  command -v git >/dev/null || retry3 _apt_git || die "$_APT_HINT"
   TAG=$(pdg_checkout_release_tag "$REPO_DIR" "$PDG_TARGET_REF") \
     || die "取件/检出版本失败(原因见上), 中止安装。"
   export PDG_TAG_BOOTSTRAPPED=1
@@ -517,11 +534,14 @@ trap 'on_exit $?' EXIT
 # ── 1. 依赖 ──
 c_g "安装依赖…"
 export DEBIAN_FRONTEND=noninteractive
-apt-get update -qq
 # zstd: 读 mihomo .mrs 规则集的头部(判 domain/ipcidr), 没它大文件就只能让用户手填类型
 # iproute2: install.sh 用 ss 探 SSH 端口, pdg status/report/doctor 也靠它看监听 —— 极简
 # Debian 12 默认不带, 缺了它"监听端口"整块是空的, 而装机不会报任何错。
-apt-get install -y -qq curl tar unzip zstd nftables iproute2 python3 openssl certbot dnsutils tcpdump jq ca-certificates vnstat >/dev/null
+_apt_deps(){
+  apt-get update -qq || return
+  apt-get install -y -qq curl tar unzip zstd nftables iproute2 python3 openssl certbot dnsutils tcpdump jq ca-certificates vnstat >/dev/null
+}
+retry3 _apt_deps || die "$_APT_HINT"
 systemctl enable --now vnstat >/dev/null 2>&1 || true   # 网卡流量统计(轻量, ~3MB)
 
 # ── 2. mosdns ──

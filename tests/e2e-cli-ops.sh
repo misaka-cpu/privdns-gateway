@@ -130,7 +130,7 @@ printf 'android\n' > /etc/privdns-gateway/platform
 echo; echo "── 4. status 的监听端口 ──"
 command -v ss >/dev/null 2>&1 && ok "环境里有 ss(装机依赖已含 iproute2)" \
   || bad "4: 没有 ss —— 装机依赖漏了 iproute2"
-grep -qE '^apt-get install .*\biproute2\b' "$E2E_ROOT/install.sh" \
+grep -qE '^[[:space:]]*apt-get install .*\biproute2\b' "$E2E_ROOT/install.sh" \
   && ok "install.sh 的依赖列表显式包含 iproute2" || bad "4b: 依赖列表没有 iproute2"
 cat > /usr/local/bin/ss <<'S'
 #!/bin/sh
