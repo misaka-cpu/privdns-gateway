@@ -713,22 +713,34 @@ echo
 echo "══ 九. 隔离入口本身 ══"
 grep -q 'if \[\[ -z "${PDG_PLAT_NS:-}" \]\]; then' "$HERE/$(basename "${BASH_SOURCE[0]}")" \
   && ok "J1: 最外层判据是「变量为空」, bwrap 那条回退路径(=2)不会再进初始化分支" || bad "J1"
-# 判据自身不能匹配自身: 只看**非注释、非 grep** 的行里有没有往 /etc 写东西。
-if grep -vE '^[[:space:]]*(#|grep)' "$HERE/$(basename "${BASH_SOURCE[0]}")" | grep -qE '>[[:space:]]*/etc/'; then
-  bad "J2: 还在往宿主路径写探针来判断隔离"
-else ok "J2: 隔离自检是只读的(比 dev:inode, 不写探针)"; fi
+# J2 看现场, 不看字面: 本文件里有十几处沙箱内的正常写入, 按字面找分不开。J3 / J4 各走一条
+# 「没隔离成」的路, 前后把系统目录逐项比。目录自己的 mtime 也在内, 写完又删掉也看得出来。
+_sysdirs(){ find /etc /opt /usr/local/bin /run -xdev -printf '%p %y %i %m %s %T@ %C@\n' | LC_ALL=C sort; }
+_sys0="$(_sysdirs)"
 # 行为: 预置 NS=2 且给一个没挂载的自有根 → 必须以"未执行"退出, 不递归、不冒充通过
 _probe="$WORK/nsprobe"; mkdir -p "$_probe/etc" "$_probe/opt" "$_probe/usr/local/bin" "$_probe/run"
 _out="$(PDG_PLAT_NS=2 FAKE="$_probe" timeout 30 bash "$HERE/$(basename "${BASH_SOURCE[0]}")" 2>&1)"; _rc=$?
 if [[ "$_rc" == 124 ]]; then bad "J3: 预置 NS=2 时超时 —— 递归入口还在"
 elif grep -q '未执行' <<<"$_out" && [[ "$_rc" != 0 ]]; then ok "J3: 预置 NS=2 且未挂载 → 报「未执行」并非 0 退出(rc=$_rc), 没有递归"
 else bad "J3: rc=$_rc, 输出: $(head -2 <<<"$_out" | tr '\n' ' ')"; fi
+_j3="$_out"
 # 行为: 屏蔽 unshare/bwrap → 必须明确未执行并非 0
 mkdir -p "$WORK/shim"; ln -sf /bin/false "$WORK/shim/unshare"; ln -sf /bin/false "$WORK/shim/bwrap"
 # 要把 PDG_PLAT_NS/FAKE 一起摘掉 —— 不然子进程以为自己已经在隔离里, 会直接跑整套用例。
 _out="$(env -u PDG_PLAT_NS -u FAKE PATH="$WORK/shim:$PATH" timeout 30 bash "$HERE/$(basename "${BASH_SOURCE[0]}")" 2>&1)"; _rc=$?
 if grep -q '建不出挂载隔离' <<<"$_out" && [[ "$_rc" != 0 ]]; then ok "J4: 没有 unshare/bwrap 时明确「未执行」并非 0 退出(rc=$_rc)"
 else bad "J4: rc=$_rc, 输出: $(head -2 <<<"$_out" | tr '\n' ' ')"; fi
+_sys1="$(_sysdirs)"
+if ! grep -q '隔离自检失败' <<<"$_j3" || [[ -z "$_sys0" ]]; then bad "J2: 没走到隔离自检, 或没取到系统目录清单 —— 这一格没测到东西"
+elif [[ "$_sys0" == "$_sys1" ]]; then ok "J2: 隔离没建成的两条路都没往系统目录写过东西(不写探针)"
+else bad "J2: 隔离没建成时往系统目录写了东西: $(diff <(echo "$_sys0") <(echo "$_sys1") | grep '^[<>]' | cut -d' ' -f1,2 | sort -u | tr '\n' ' ')"; fi
+# 对照: 往隔离自检前面塞一个「写完就删」的探针, 同一套比对必须看得出来
+sed '/^for _m in etc opt usr\/local\/bin run; do$/i echo probe > /etc/.pdg-probe; rm -f /etc/.pdg-probe' \
+  "$HERE/$(basename "${BASH_SOURCE[0]}")" > "$WORK/probe.sh"
+mkdir -p "$_probe"; PDG_PLAT_NS=2 FAKE="$_probe" timeout 30 bash "$WORK/probe.sh" >/dev/null 2>&1
+if [[ "$(grep -c '^echo probe > /etc/' "$WORK/probe.sh")" != 1 ]]; then bad "J2b: 探针没塞进去 —— 这一格没测到东西"
+elif [[ "$(_sysdirs)" != "$_sys1" ]]; then ok "J2b: 塞进一个写完就删的探针, 同一套比对看得出来"
+else bad "J2b: 写完就删的探针没被看出来 —— J2 没有牙"; fi
 
 echo
 echo "──────── 本支仍被替换的产品函数, 以及因此未覆盖的性质 ────────"
