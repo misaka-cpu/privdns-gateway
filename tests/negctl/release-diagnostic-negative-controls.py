@@ -120,7 +120,9 @@ MUT = [
      [('rc, out, err = _run([MOSDNS_BIN, "version"])', 'rc, out, err = _run(["mosdns", "version"])', 1)],
      [T_MOS]),
     ("⑦ 二进制判据永远说一致", CHK,
-     [("    if got == pin:\n", "    if True:\n", 1)], [T_MOS]),
+     # mihomo 的判据里也有同一行, 所以带上 mosdns 那处后面的两行一起认
+     [('    if got == pin:\n        return ("ok", name, "内容与官方钉值一致 ✓(sha256 %s…)" % got[:12])\n    # 只出短前缀',
+       '    if True:\n        return ("ok", name, "内容与官方钉值一致 ✓(sha256 %s…)" % got[:12])\n    # 只出短前缀', 1)], [T_MOS]),
     ("⑧ 二进制钉值被改坏", VER,
      [("  [mosdns-bin-amd64]=\"", "  [mosdns-bin-amd64]=\"0", 1)], [T_MOS]),
     ("⑨ 安装短路改回只看自报版本", INS,
