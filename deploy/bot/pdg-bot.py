@@ -2268,16 +2268,22 @@ def set_app_exit(key, target):
 
 
 def _app_page():
-    """应用列表: 按钮上写**实际**走的出口(按现有规则推算), 选了却被别的规则挡住的标 ⚠️。"""
+    """应用列表: 按钮上写**实际**走的出口(按现有规则推算), 选了却被别的规则挡住的标 ⚠️。
+
+    没单独选过的写成「默认(出口)」或「规则(出口)」: 只写出口名的话, 选的出口正好是默认出口时,
+    「选了它」与「跟随默认」只差一个 ✓, 改回默认之后看着像没改成。
+    """
     c = load(); picked = _app_picked(c); btns = []
     for key, label, host in APPS:
-        real, _ = _singbox_route(host); want = picked.get(key)
+        real, why = _singbox_route(host); want = picked.get(key)
         mark = "" if not want else ("✓ " if want == real else "⚠️ ")
-        btns.append({"text": f"{mark}{label} · {real}", "callback_data": "appk:" + key})
+        shown = real if want else f"{'默认' if why == FINAL_WHY else '规则'}({real})"
+        btns.append({"text": f"{mark}{label} · {shown}", "callback_data": "appk:" + key})
     rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
     rows.extend(_back_rows(RULE_BACK))
     return ("📱 <b>按应用选出口</b> — 点一个应用, 选它走哪个出口。\n"
-            "✓ = 单独选过; ⚠️ = 选过, 但被别的规则先匹配; 没标的跟着现有规则走。\n"
+            "✓ = 单独选过; ⚠️ = 选过, 但被别的规则先匹配。\n"
+            "没选过的: 默认(…) = 跟随默认出口, 规则(…) = 被别的规则带走; 括号里是现在走的出口。\n"
             "先后: 单独加的域名 › 这里 › WDA 解锁 › 规则集 › 默认出口。", {"inline_keyboard": rows})
 
 
@@ -3622,6 +3628,9 @@ def _match_ruleset(name, d, sufs):
             return True
     return False
 
+FINAL_WHY = "默认(其余国际)"          # _singbox_route: 没有规则命中, 走默认出口
+
+
 def _singbox_route(d):
     sufs = [".".join(d.split(".")[i:]) for i in range(len(d.split(".")))]
     c = load()
@@ -3635,7 +3644,7 @@ def _singbox_route(d):
         for one in _rs_names(r):
             if _match_ruleset(one, d, sufs):
                 return r["outbound"], f"规则集 {_rs_label(one, _rs_meta())}"
-    return c["route"].get("final"), "默认(其余国际)"
+    return c["route"].get("final"), FINAL_WHY
 
 def test_domain(domain):
     d = domain.strip().lstrip(".").lower().split("/")[0]

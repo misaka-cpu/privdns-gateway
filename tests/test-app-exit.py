@@ -249,7 +249,7 @@ for what, fn, want in (("应用列表", lambda: bot._app_page()[0][:1], "📱"),
 # 手改出来的"整份清单拒绝"没有出口: 不算选过, 页面照开
 reset([{"rule_set": bot._ruleset_name(bot.APP_LIST_URL % "netflix"), "action": "reject"}])
 try:
-    eq("应用清单被手改成拒绝: 不算选过", bot._app_page()[1]["inline_keyboard"][0][1]["text"], "Netflix · jp")
+    eq("应用清单被手改成拒绝: 不算选过", bot._app_page()[1]["inline_keyboard"][0][1]["text"], "Netflix · 默认(jp)")
 except Exception as e:  # noqa: BLE001
     bad("应用清单被手改成拒绝时页面崩了: %r" % e)
 
@@ -273,7 +273,7 @@ bot.apply_sb(lambda c: c["outbounds"].append(ss(long)))
 eq("分流管理里有入口", "appx" in btn(tap("nav:rule")[1]), True)
 page = btn(tap("appx")[1])
 eq("列表页 12 个应用都在", sum(k.startswith("appk:") for k in page), 12)
-eq("没选过的写默认出口、不打勾", page["appk:youtube"], "YouTube · jp")
+eq("没选过的写「默认(出口)」、不打勾", page["appk:youtube"], "YouTube · 默认(jp)")
 too_long = [d for k, _, _ in bot.APPS for d in btn(tap("appk:" + k)[1]) if len(d.encode()) > 64]
 eq("40 字的出口名, 按钮数据也不超 64 字节", too_long, [])
 text, _ = tap("appx:youtube:us")
@@ -286,6 +286,19 @@ text, _ = tap("appx:youtube:sg")
 eq("被挡住时再选: 说清楚实际走哪", "⚠️" in text and "实际走 <b>hk</b>" in text, True)
 text, _ = tap("appx:youtube:")
 eq("改回默认: 报的是实际出口", "跟随默认, 现在走 <b>hk</b>" in text, True)
+eq("没选、被单独加的域名带走: 列表页写「规则(出口)」", btn(tap("appx")[1])["appk:youtube"], "YouTube · 规则(hk)")
+
+# 选的出口正好就是默认出口: 「选了它」和「跟随默认」走的一样, 列表页要看得出是哪一种
+reset()
+seen = [btn(tap("appx")[1])["appk:youtube"]]
+for data in ("appx:youtube:jp", "appx:youtube:"):
+    tap(data)
+    seen.append(btn(tap("appx")[1])["appk:youtube"])
+eq("选默认出口、再改回跟随默认: 列表页看得出改了", seen, ["YouTube · 默认(jp)", "✓ YouTube · jp", "YouTube · 默认(jp)"])
+must("点到默认出口", bot.add_rule("youtube.com", "jp"))
+eq("规则指的正好是默认出口: 仍写「规则」, 不说成默认", btn(tap("appx")[1])["appk:youtube"], "YouTube · 规则(jp)")
+head = tap("appx")[0]
+eq("页面说明里两种写法都解释了", "默认(…)" in head and "规则(…)" in head, True)
 
 # ══ 4. 一起修的两处老问题 ═════════════════════════════════════════════════════
 reset()
