@@ -3371,7 +3371,7 @@ def editable_rules(c):
         if "outbound" not in r:
             continue
         if r.get("rule_set"):
-            name = meta.get(r["rule_set"], {}).get("label") or r["rule_set"]   # 用显示名(改过名的), 没有才回退 rs_xxxx
+            name = ", ".join(_rs_label(n, meta) for n in _rs_names(r))
             out.append((i, f'{r["outbound"]}: 规则集 {name}'))
         else:
             doms = r.get("domain_suffix", []) + r.get("domain", [])
@@ -3499,6 +3499,17 @@ def _internal_probe_ip():
         pass
     return ""
 
+def _rs_names(r):
+    """一条规则引用的规则集名。rule_set 可以是字符串, 也可以是列表(恢复 / 导入来的配置)。"""
+    rs = r.get("rule_set") or []
+    return rs if isinstance(rs, list) else [rs]
+
+
+def _rs_label(name, meta):
+    """规则集的显示名: 改过名的用改过的, 没有才回退 rs_xxxx。"""
+    return meta.get(name, {}).get("label") or name
+
+
 def _match_ruleset(name, d, sufs):
     p = os.path.join(RS_DIR, name + ".json")
     if not os.path.exists(p):
@@ -3526,10 +3537,9 @@ def _singbox_route(d):
             return r["outbound"], "显式域名规则"
         if any(k in d for k in r.get("domain_keyword", [])):
             return r["outbound"], "关键词规则"
-        rs = r.get("rule_set")
-        if rs and _match_ruleset(rs, d, sufs):
-            label = _rs_meta().get(rs, {}).get("label") or rs
-            return r["outbound"], f"规则集 {label}"
+        for one in _rs_names(r):
+            if _match_ruleset(one, d, sufs):
+                return r["outbound"], f"规则集 {_rs_label(one, _rs_meta())}"
     return c["route"].get("final"), "默认(其余国际)"
 
 def test_domain(domain):
@@ -4372,9 +4382,8 @@ def rules_text():
         if "outbound" not in r:
             continue
         if r.get("rule_set"):
-            info = m.get(r["rule_set"], {})
-            label = info.get("label") or r["rule_set"]
-            lines.append(f'→ <b>{r["outbound"]}</b>: [规则集 {label} · {info.get("count","?")}条]')
+            sets = ", ".join(f'{_rs_label(n, m)} · {m.get(n, {}).get("count", "?")}条' for n in _rs_names(r))
+            lines.append(f'→ <b>{r["outbound"]}</b>: [规则集 {sets}]')
         else:
             doms = r.get("domain_suffix", []) + r.get("domain", [])
             if doms:
