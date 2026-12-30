@@ -73,7 +73,7 @@ chk LimitCORE 0
 [ "$(g RestrictAddressFamilies)" = "AF_INET" ] && ok "RestrictAddressFamilies=AF_INET" || bad "RestrictAddressFamilies=$(g RestrictAddressFamilies)"
 [ -z "$(g CapabilityBoundingSet)" ] && ok "CapabilityBoundingSet 为空" || bad "CapabilityBoundingSet=$(g CapabilityBoundingSet)"
 v=$(g StartLimitIntervalUSec); [ "$v" = "5min" ] && ok "StartLimitIntervalUSec 从 [Unit] 生效(=$v)" || bad "StartLimitIntervalUSec=$v"
-[ "$(g StartLimitBurst)" = 5 ] && ok "StartLimitBurst=5" || bad "StartLimitBurst=$(g StartLimitBurst)"
+[ "$(g StartLimitBurst)" = 30 ] && ok "StartLimitBurst=30" || bad "StartLimitBurst=$(g StartLimitBurst)"
 stat -c %a /run/pdg-dotwitness | grep -qx 700 && ok "RuntimeDirectory 实际 mode=700" || bad "mode=$(stat -c %a /run/pdg-dotwitness)"
 
 sec "2. 监听面与写权限"
@@ -113,14 +113,68 @@ systemctl start pdg-dotwitness; sleep 1.2
 [ -f "$E" ] && bad "restart 后旧 evidence 还在" || ok "restart 后状态按 TTL 契约清空"
 [ "$(systemctl show pdg-dotwitness -p NRestarts --value)" = 0 ] && ok "正常 stop 不算故障重启(NRestarts=0)" || bad "NRestarts=$(systemctl show pdg-dotwitness -p NRestarts --value)"
 
+sec "3b. 跟着 mosdns 反复重启, 不许被限速停掉"
+# Bot 每存一次分流改动就重启一次 mosdns, PartOf= 带着本服务一起重启, 而成功的启动也计入限额。
+# 这台一次性环境没有 mosdns, 放一个同名替身(只睡觉)来带; 已经有同名单元就不碰它, 直接判红。
+MU=/etc/systemd/system/mosdns.service
+DD=/etc/systemd/system/pdg-dotwitness.service.d
+# 重启 mosdns $1 次, 每次等本服务换成新进程并回到 active; 没等到就停。
+# CY_N=真跟着重启成功的次数, CY_ST / CY_RES=末态。
+cycle(){
+  local want="$1" old new i; CY_N=0
+  while [ "$CY_N" -lt "$want" ]; do
+    old=$(g MainPID); systemctl restart mosdns 2>/dev/null
+    i=0; new=0
+    while [ "$i" -lt 50 ]; do
+      new=$(g MainPID)
+      [ "$(g ActiveState)" = failed ] && break
+      [ "${new:-0}" != 0 ] && [ "$new" != "$old" ] && [ "$(g ActiveState)" = active ] && break
+      new=0; sleep 0.1; i=$((i+1))
+    done
+    [ "$(g ActiveState)" = active ] && [ "${new:-0}" != 0 ] || break
+    CY_N=$((CY_N+1))
+  done
+  CY_ST=$(g ActiveState); CY_RES=$(g Result)
+}
+if [ "$(systemctl show mosdns -p LoadState --value 2>/dev/null)" != not-found ]; then
+  bad "这台机器已经有 mosdns 单元, 不放替身(本支只该在一次性环境里跑)"
+else
+  printf '[Unit]\nDescription=pdg e2e: mosdns 替身(只睡觉)\n[Service]\nExecStart=/bin/sleep 3600\n' > "$MU"
+  systemctl daemon-reload; systemctl start mosdns
+  systemctl reset-failed pdg-dotwitness 2>/dev/null; systemctl restart pdg-dotwitness; sleep 1
+  cycle 24
+  [ "$CY_N" = 24 ] && [ "$CY_ST" = active ] \
+    && ok "mosdns 连着重启 24 次, 本服务每次都跟着回来(末态 $CY_ST)" \
+    || bad "mosdns 连着重启: 只跟回来 $CY_N/24 次, 末态 $CY_ST Result=$CY_RES"
+  # 反例: 同一串重启, 上限放回原来的 5 必须停下 —— 否则上面那条绿说明不了是上限起的作用。
+  mkdir -p "$DD"; printf '[Unit]\nStartLimitBurst=5\n' > "$DD/old-limit.conf"
+  systemctl daemon-reload
+  systemctl reset-failed pdg-dotwitness 2>/dev/null; systemctl restart pdg-dotwitness; sleep 1
+  cycle 24
+  [ "$(g StartLimitBurst)" = 5 ] && [ "$CY_N" -lt 24 ] && [ "$CY_ST" = failed ] && [ "$CY_RES" = start-limit-hit ] \
+    && ok "反例: 上限放回 5, 跟回来 $CY_N 次后停成 failed(Result=$CY_RES)" \
+    || bad "反例没停: 上限=$(g StartLimitBurst) 跟回来 $CY_N/24 次, 末态 $CY_ST Result=$CY_RES"
+  rm -f "$DD/old-limit.conf"; rmdir "$DD"
+  systemctl stop mosdns; rm -f "$MU"; systemctl daemon-reload
+  systemctl reset-failed pdg-dotwitness 2>/dev/null; systemctl start pdg-dotwitness; sleep 1
+  [ "$(g StartLimitBurst)" = 30 ] && [ "$(g ActiveState)" = active ] \
+    && ok "撤掉反例后恢复(上限 30, active)" || bad "撤掉反例后: 上限=$(g StartLimitBurst) $(g ActiveState)"
+fi
+
 sec "4. 连续崩溃与限速"
 systemctl stop pdg-dotwitness 2>/dev/null; systemctl reset-failed pdg-dotwitness 2>/dev/null
 mv /opt/pdg-bot/dotwitness.py /opt/pdg-bot/dotwitness.py.bak
 printf 'import sys\nsys.exit(3)\n' > /opt/pdg-bot/dotwitness.py
-systemctl start pdg-dotwitness 2>/dev/null; sleep 12
-st=$(systemctl show pdg-dotwitness -p ActiveState --value)
-res=$(systemctl show pdg-dotwitness -p Result --value)
-[ "$st" = failed ] && ok "连续崩溃后进入 failed(限速生效, Result=$res)" || bad "ActiveState=$st Result=$res"
+# 30 次 × (RestartSec=2 + 进程起来再退出), 约一分钟出头; 等到它停为止, 最多 150 秒。
+systemctl start pdg-dotwitness 2>/dev/null; i=0
+while [ "$i" -lt 150 ] && [ "$(g ActiveState)" != failed ]; do sleep 1; i=$((i+1)); done
+st=$(g ActiveState); res=$(g Result); nre=$(g NRestarts)
+[ "$st" = failed ] && ok "连续崩溃后进入 failed(限速生效, 约 ${i} 秒, 自动重启 $nre 次, Result=$res)" \
+  || bad "崩溃 150 秒还没停: ActiveState=$st Result=$res NRestarts=$nre"
+# 停住以后不许再自己起: 再看几秒, 重启计数不动。
+sleep 5
+[ "$(g ActiveState)" = failed ] && [ "$(g NRestarts)" = "$nre" ] && ok "停住后不再自动重启(仍是 $nre 次)" \
+  || bad "停住后又动了: $(g ActiveState) NRestarts=$(g NRestarts)(原来 $nre)"
 mv /opt/pdg-bot/dotwitness.py.bak /opt/pdg-bot/dotwitness.py
 systemctl reset-failed pdg-dotwitness
 systemctl start pdg-dotwitness; sleep 1.2

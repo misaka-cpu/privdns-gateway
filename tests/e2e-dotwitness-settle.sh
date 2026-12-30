@@ -3,8 +3,8 @@
 # 迁移链成功之后的 dotwitness 核验(_dw_settle)—— 真 systemd。
 #
 # 只在 CI 的 core-startlimit job 里跑: 要 root、PID 1 = systemd、能写 unit。本机只做语法与 ShellCheck。
-# 用一个替身服务冒名 pdg-dotwitness(与生产 unit 同样的 StartLimitIntervalSec=300 / StartLimitBurst=5 /
-# PartOf=mosdns.service / Restart=on-failure), 执行 pdg.sh 里按标记抽出的 _dw_settle 原文;
+# 用一个替身服务冒名 pdg-dotwitness(与生产 unit 同样的 StartLimitIntervalSec=300 / PartOf=mosdns.service /
+# Restart=on-failure; StartLimitBurst 故意留在 5, 生产是 30 —— 这里要的是几次重启就真撞上限), 执行 pdg.sh 里按标记抽出的 _dw_settle 原文;
 # systemctl / ss / /proc 全是真的, systemctl 外面只包一层记录(数动作次数), 调用照样落到真 systemctl。
 # 记录放在 PATH 上(一个先记一行再 exec 真 systemctl 的包装脚本), 不用 shell 函数: 产品经 timeout 调 systemctl(S-5),
 # timeout 直接 exec 外部程序, 函数包装记不到; 每格的记录还要非空且每行都认得(acts_strict), 空记录不能冒充"零动作"。

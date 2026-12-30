@@ -10,6 +10,7 @@
     查询转给本地证据端; 明文 UDP/TCP 53、错误 SNI、普通域名, 以及只有 TLS 连接而没有
     DNS 查询, 都不能产生证据。
 """
+import ast
 import json
 import os
 import re
@@ -151,6 +152,55 @@ SUFFIX = "probe.dot.lab.test"
 head("1. 生产树里的证据源")
 (ok if os.path.isfile(WITNESS) else bad)("证据端实现存在: deploy/bot/dotwitness.py")
 (ok if os.path.isfile(UNIT) else bad)("证据端 unit 存在: deploy/bot/pdg-dotwitness.service")
+
+# ── 1b. 限速: 挡得住起不来的死循环, 又不许把正常的连续重启也停掉 ───────────────
+# PartOf=mosdns 让证据端跟着 mosdns 一起重启, Bot 每存一次分流改动就重启一次 mosdns, 而
+# systemd 把成功的启动也计入限额。上限原来是 5, 几分钟里给五六个应用各选一次出口就把它
+# 停成 failed, 之后不会自己回来。真 systemd 的行为在 e2e-dot-systemd.sh 的 3b / 4 两节。
+head("1b. 证据端的启动限速")
+
+
+def unit_sections(path):
+    """{节名: {键: [值, ...]}}。只认真正生效的行, 注释里写的不算。"""
+    out, cur = {}, None
+    for ln in open(path, encoding="utf-8"):
+        ln = ln.strip()
+        if not ln or ln[0] in "#;":
+            continue
+        if ln.startswith("[") and ln.endswith("]"):
+            cur = out.setdefault(ln[1:-1], {})
+        elif cur is not None and "=" in ln:
+            k, v = ln.split("=", 1)
+            cur.setdefault(k.strip(), []).append(v.strip())
+    return out
+
+
+def app_count():
+    """Bot「按应用选出口」列了几个应用(取源码里的 APPS 字面量, 不 import Bot)。"""
+    src = open(os.path.join(ROOT, "deploy", "bot", "pdg-bot.py"), encoding="utf-8").read()
+    for node in ast.parse(src).body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", "") == "APPS" for t in node.targets):
+            return len(ast.literal_eval(node.value))
+    return 0
+
+
+def last_int(sec, key):
+    v = (sec.get(key) or [""])[-1]
+    return int(v) if v.isdigit() else -1
+
+
+_sec = unit_sections(UNIT)
+_u, _svc = _sec.get("Unit", {}), _sec.get("Service", {})
+_burst, _win, _gap = last_int(_u, "StartLimitBurst"), last_int(_u, "StartLimitIntervalSec"), last_int(_svc, "RestartSec")
+_apps = app_count()
+(ok if "mosdns.service" in " ".join(_u.get("PartOf", [])).split() else bad)(
+    "证据端跟着 mosdns 一起重启(PartOf=mosdns.service)")
+(ok if _burst > 0 and _win > 0 and not [k for k in _svc if k.startswith("StartLimit")] else bad)(
+    "两个限速键都在 [Unit], 不在 [Service](实得 %d 次 / %d 秒)" % (_burst, _win))
+(ok if _apps > 0 and _burst >= 2 * _apps else bad)(
+    "限速窗口里给每个应用各选两次出口也碰不到上限(%d 个应用, 上限 %d)" % (_apps, _burst))
+(ok if 0 < _burst * (_gap + 1) < _win and _gap > 0 else bad)(
+    "一直起不来时窗口内一定会停(%d 次 × 约 %d 秒 < %d 秒)" % (_burst, _gap + 1, _win))
 
 # ── 2. mosdns 是否有受守卫的探测分支 ─────────────────────────────────────────
 head("2. mosdns 探测分支")

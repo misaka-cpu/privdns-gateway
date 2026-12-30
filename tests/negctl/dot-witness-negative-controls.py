@@ -484,6 +484,15 @@ def main():
            [("EnvironmentFile=/etc/privdns-gateway/dotwitness.env",
              "EnvironmentFile=-/etc/privdns-gateway/dotwitness.env", 1)], 1,
            ["tests/test-dot-strict.py"])
+        # 35-37 启动限速: 太小会把正常的连续重启也停掉, 太大 / 放错节等于没有限速
+        nc(cp, 35, "启动上限改回 5(连着改几次分流就被停掉)", U,
+           [("StartLimitBurst=30\n", "StartLimitBurst=5\n", 1)], 1, ["tests/test-dot-witness.py"])
+        nc(cp, 36, "启动上限大到窗口内到不了(死循环停不下来)", U,
+           [("StartLimitBurst=30\n", "StartLimitBurst=300\n", 1)], 1, ["tests/test-dot-witness.py"])
+        nc(cp, 37, "限速两个键挪进 [Service](systemd 会忽略)", U,
+           [("StartLimitIntervalSec=300\nStartLimitBurst=30\n\n[Service]\n",
+             "\n[Service]\nStartLimitIntervalSec=300\nStartLimitBurst=30\n", 1)], 1,
+           ["tests/test-dot-witness.py"])
         # 22 非法 suffix 仍启动
         nc(cp, 22, "非法 suffix 仍启动成功", W,
            [("    suffix = _suffix()\n    if suffix is None:\n", "    suffix = _suffix()\n    if False:\n", 1)],

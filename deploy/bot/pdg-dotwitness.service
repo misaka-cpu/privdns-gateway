@@ -5,10 +5,14 @@ Description=PrivDNS Gateway DoT 证据端 (仅回环; 每会话探测证据)
 Documentation=file:///opt/privdns-gateway/docs/ROADMAP.md
 After=network.target
 PartOf=mosdns.service
-# 起不来就别无限重试打满日志: 5 分钟内超过 5 次就停下, 等人来看。
+# 起不来就别无限重试打满日志: 5 分钟内启动超过 30 次就停下, 等人来看
+# (RestartSec=2, 一直起不来的话约一分钟后停)。
+# 上限不能往小里改: systemd 把**成功的启动**也计进去, 而 PartOf= 让本服务跟着 mosdns 一起
+# 重启, Bot 每存一次分流改动就重启一次 mosdns。原来是 5, 几分钟里连改五六次就会把它停成
+# failed, 之后不会自己回来(普通 DNS 不受影响, 但链路诊断拿不到 DoT 证据)。
 # (这两个键属于 [Unit]; 放进 [Service] systemd 会忽略, 限速就成了摆设。)
 StartLimitIntervalSec=300
-StartLimitBurst=5
+StartLimitBurst=30
 
 [Service]
 Type=simple
