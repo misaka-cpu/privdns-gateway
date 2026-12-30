@@ -553,6 +553,9 @@ def singbox_to_mihomo(sb, *, redir_port=7893, controller="127.0.0.1:9090",
                    "behavior": rs.get("behavior", "domain"),
                    "format": rs.get("format", "text"),
                    "path": f"./ruleset/{name}.{_ext.get(rs.get('format', 'text'), 'txt')}",
+                   # 清单由本机直连下载。不写就照规则表走默认出口: 默认出口不通时清单装不进来,
+                   # 选好的出口不生效, 而页面照样显示已选。bot 添加时本来就是直连下载的。
+                   "proxy": "DIRECT",
                    "interval": 86400}
             for name, rs in rulesets.items()
         }

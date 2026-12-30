@@ -150,6 +150,8 @@ def main():
     assert "RULE-SET,geosite-netflix,hy1" in cfg2["rules"]
     assert "geosite-netflix" in cfg2["rule-providers"]
     assert cfg2["rule-providers"]["geosite-netflix"]["url"] == "https://x/netflix.txt"
+    # 清单由本机直连下载; 不写就走默认出口, 它不通时清单装不进来
+    assert cfg2["rule-providers"]["geosite-netflix"]["proxy"] == "DIRECT"
     assert all(d.get("rule_set") != "geosite-netflix" for d in meta2["dropped"])
 
     # ── panel: secret / external-ui 透传 ──

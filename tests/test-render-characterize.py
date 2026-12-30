@@ -212,6 +212,14 @@ def strip_pure_ip(data):
     return json.dumps(c, ensure_ascii=False, indent=2).encode("utf-8")
 
 
+def strip_direct(data):
+    """把渲染产物里「清单由本机直连下载」那一项从每个下载型 provider 去掉, 按同样的写法重新序列化。"""
+    c = json.loads(data.decode("utf-8"))
+    for name, v in user_providers(c).items():
+        assert v.pop("proxy") == "DIRECT", name
+    return json.dumps(c, ensure_ascii=False, indent=2).encode("utf-8")
+
+
 def render(model, meta=None, platform="android"):
     """固定所有环境输入后渲染 —— 结果必须只由入参决定(不受本机 /etc 影响)。"""
     _p = bot._platform
@@ -314,6 +322,8 @@ else:
 # 纯 IP 强制嗅探(sniffer.force-domain + 末尾的保留 provider)是一次有意的渲染改动。改动前的两个
 # 锚点没有丢: 新产物去掉这两处、按渲染器同样的写法重新序列化, 必须逐字节回到它们 —— 这就是
 # "除这两处之外渲染一个字节都没变"的证据; 新锚点只在这两条成立之后才有意义。
+# 清单由本机直连下载(下载型 provider 的 proxy)是之后又一次有意的改动, 照同样的办法: 去掉它必须回到
+# 上一个锚点。没有规则集时渲染不受影响, 那个锚点不动。
 print()
 print("── 6. 逐字节锚点 ──")
 ANCHOR_NO_RS_PRE_PURE_IP = "1343b7b40df2e6d495fe88ef0295d424d67ae60bd61bf00c0e1489c678646af9"
@@ -321,9 +331,12 @@ ANCHOR_WITH_RS_PRE_PURE_IP = "bbb893af2d402378d4273cee606ca2fe06d17e5125b69c41e3
 eq("锚点: 去掉纯 IP 强制嗅探两处后, 无规则集渲染回到改动前的字节",
    hashlib.sha256(strip_pure_ip(data_a)).hexdigest(), ANCHOR_NO_RS_PRE_PURE_IP)
 eq("锚点: 去掉纯 IP 强制嗅探两处后, 带全套规则集渲染回到改动前的字节",
-   hashlib.sha256(strip_pure_ip(data_b)).hexdigest(), ANCHOR_WITH_RS_PRE_PURE_IP)
+   hashlib.sha256(strip_pure_ip(strip_direct(data_b))).hexdigest(), ANCHOR_WITH_RS_PRE_PURE_IP)
+ANCHOR_WITH_RS_PRE_DIRECT = "b631ed8df78dad47e491f8c94825da1b94c4b3668b6bb8fa8726b7c0c1973edd"
+eq("锚点: 去掉「清单直连下载」一处后, 带全套规则集渲染回到改动前的字节",
+   hashlib.sha256(strip_direct(data_b)).hexdigest(), ANCHOR_WITH_RS_PRE_DIRECT)
 ANCHOR_NO_RS = "c30a1e6e4db9b2c901d10e3211cbc0fa5fb42bc356d0f8ffc047e7ee044a5819"
-ANCHOR_WITH_RS = "b631ed8df78dad47e491f8c94825da1b94c4b3668b6bb8fa8726b7c0c1973edd"
+ANCHOR_WITH_RS = "5b87ccd2101c0a8d0fbfaa7cfacfc3b6f5e0afe6731a5168bbe6be38f3c5cafa"
 eq("锚点: 无规则集渲染的字节摘要", SHA_NO_RS, ANCHOR_NO_RS)
 eq("锚点: 带全套规则集渲染的字节摘要", SHA_WITH_RS, ANCHOR_WITH_RS)
 

@@ -199,15 +199,20 @@ sha = hashlib.sha256(json.dumps(cfg_a, ensure_ascii=False, sort_keys=True,
                                 indent=2).encode()).hexdigest()
 # 纯 IP 强制嗅探(sniffer.force-domain + 保留 provider)是之后一次有意的渲染改动, 字符串路径的
 # 产出因此多了这两处。旧锚点保留: 去掉这两处必须逐字节回到它(两处之外没有变化); 新锚点另记。
+# 清单由本机直连下载(下载型 provider 的 proxy)是再后一次有意的改动, 照同样的办法先去掉它。
 _c = json.loads(json.dumps(cfg_a))
+assert [v.pop("proxy") for v in _c["rule-providers"].values() if v["type"] == "http"] == ["DIRECT"] * len(RULESETS)
+eq("字符串路径渲染结果去掉「清单直连下载」一处后的字节摘要",
+   hashlib.sha256(json.dumps(_c, ensure_ascii=False, sort_keys=True, indent=2).encode()).hexdigest(),
+   "224d55bb7f043ab2e66e0f479d575875cd316d31b1b1658f644ffe0887dc6149")
 assert _c["sniffer"].pop("force-domain") == ["rule-set:pdg-pure-ip"]
 assert _c["rule-providers"].pop("pdg-pure-ip") == {
     "type": "inline", "behavior": "classical", "payload": ["DOMAIN-REGEX,^$"]}
 eq("字符串路径渲染结果去掉纯 IP 强制嗅探两处后的字节摘要(数组支持改动前后必须一致)",
    hashlib.sha256(json.dumps(_c, ensure_ascii=False, sort_keys=True, indent=2).encode()).hexdigest(),
    "49965d7cf43cbbb87916d82923cac7964cff2d77afe3f85dd052e0b0c60e1ed2")
-eq("字符串路径渲染结果的字节摘要(含纯 IP 强制嗅探)",
-   sha, "224d55bb7f043ab2e66e0f479d575875cd316d31b1b1658f644ffe0887dc6149")
+eq("字符串路径渲染结果的字节摘要(含纯 IP 强制嗅探、清单直连下载)",
+   sha, "a350f3d611fa1d0ef25b66e7d8562376b3f16a9dc94d8558f190a7ee186b00eb")
 
 print("─" * 40)
 print("通过 %d, 失败 %d" % (PASS[0], FAIL[0]))

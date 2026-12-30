@@ -4,7 +4,7 @@
 一个应用 = 一份固定地址的规则集。要守住三件事:
   · 先后: 单独加的域名 > 按应用 > WDA > 规则集 > 默认出口 —— 不管按什么顺序点出来的;
   · 换出口不重新下载, 改回默认不留东西, 下载失败什么都不变;
-  · 页面上写的出口, 和真内核实际走的是同一个。
+  · 页面上写的出口, 和真内核实际走的是同一个 —— 默认出口不通时也一样。
 顺带守两处一起修的老问题: 新规则集不再盖住先点名的域名; 给 Telegram 单独选过出口之后,
 往同一个出口加域名不再失败。
 
@@ -18,6 +18,7 @@ import itertools
 import json
 import os
 import re
+import socketserver
 import sys
 import threading
 import time
@@ -131,11 +132,11 @@ def ss(tag):
             "method": "aes-128-gcm", "password": "x"}
 
 
-def reset(rules=()):
+def reset(rules=(), final="jp"):
     model = {"inbounds": [{"type": "mixed", "tag": "tg-proxy", "listen": "0.0.0.0", "listen_port": 8445}],
              "outbounds": [{"type": "direct", "tag": "jp"}, ss("hk"), ss("us"), ss("sg")],
              "route": {"rules": [{"action": "reject", "ip_cidr": ["203.0.113.1/32"]}] + copy.deepcopy(list(rules)),
-                       "rule_set": [], "final": "jp"}}
+                       "rule_set": [], "final": final}}
     json.dump(model, open(bot.SB, "w"))
     json.dump({}, open(bot.RS_META, "w"))
     for f in ("unlock.txt", "custom_hijack.txt", "ruleset_hijack.txt"):
@@ -298,6 +299,17 @@ must("点名", bot.add_rule("pinned.example", "hk"))
 must("大清单", bot.add_ruleset(BIG, "sg", "大清单"))
 eq("后加的规则集不盖住先点名的域名", route("pinned.example"), "hk")
 
+# 以前写下的配置里没有「直连下载」这一项: 每天的定时刷新会重写内核配置, 那时就补上
+reset()
+must("netflix", bot.set_app_exit("netflix", "us"))
+old = json.loads(read(bot.MIHOMO_CFG))
+for p in old["rule-providers"].values():
+    p.pop("proxy", None)
+json.dump(old, open(bot.MIHOMO_CFG, "w"))
+bot.refresh_rulesets()
+eq("老配置在下一次定时刷新时改为直连下载清单",
+   [p.get("proxy") for p in json.loads(read(bot.MIHOMO_CFG))["rule-providers"].values() if p["type"] == "http"], ["DIRECT"])
+
 # ══ 5. 真内核 ═════════════════════════════════════════════════════════════════
 class Serve(http.server.BaseHTTPRequestHandler):
     def do_GET(self):  # noqa: N802
@@ -311,7 +323,22 @@ class Serve(http.server.BaseHTTPRequestHandler):
         pass
 
 
-PATHS = {}
+class DeadExit(socketserver.StreamRequestHandler):
+    """不通的出口(SOCKS5): 记下内核托它连哪里, 然后一律挂断。"""
+
+    def handle(self):
+        try:
+            self.rfile.read(self.rfile.read(2)[1])
+            self.wfile.write(b"\x05\x00")
+            kind = self.rfile.read(4)[3]
+            size = {1: 4, 4: 16}.get(kind) or self.rfile.read(1)[0]
+            host = self.rfile.read(size)
+        except (IndexError, OSError):
+            return
+        ASKED.append(host.decode() if kind == 3 else ".".join(map(str, host)))
+
+
+PATHS, ASKED = {}, []
 
 
 def kernel(exe, cfg, want, title):
@@ -348,6 +375,21 @@ if exe:
         must(key, bot.set_app_exit(key, ("hk", "us", "sg")[i % 3]))
     kernel(exe, json.loads(read(bot.MIHOMO_CFG)),
            {h: ("hk", "us", "sg")[i % 3] for i, (_, _, h) in enumerate(bot.APPS)}, "12 个应用各走各的")
+
+    # 默认出口不通: 清单照样要装得进来, 选好的出口照样生效(清单由本机直连下载, 不走默认出口)
+    reset(final="hk")
+    must("netflix", bot.set_app_exit("netflix", "us"))
+    must("大清单", bot.add_ruleset(BIG, "sg", "大清单"))
+    cfg = json.loads(read(bot.MIHOMO_CFG))
+    dead = socketserver.ThreadingTCPServer(("127.0.0.1", 0), DeadExit)
+    dead.daemon_threads = True
+    threading.Thread(target=dead.serve_forever, daemon=True).start()
+    cfg["proxies"] = [{"name": "hk", "type": "socks5", "server": "127.0.0.1", "port": dead.server_address[1]}
+                      if p["name"] == "hk" else p for p in cfg["proxies"]]
+    kernel(exe, cfg, {"www.netflix.com": "us", "only-big.example": "sg", "other.example": "hk"},
+           "默认出口不通时, 应用与规则集仍走各自选的出口")
+    dead.shutdown()
+    eq("真内核: 默认出口只见到该走它的那个域名, 没被托去下载清单", sorted(set(ASKED)), ["other.example"])
 
 print("\n通过 %d, 失败 %d" % (PASS[0], FAIL[0]))
 sys.exit(1 if FAIL[0] else 0)
