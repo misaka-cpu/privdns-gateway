@@ -111,7 +111,7 @@ pdg-probe81（`:81`，只对内网卡段放行）两个平台都装：iOS 的描
 - 📤 出口管理：添加、删除、改名、排序出口，设置默认出口，新建/编辑故障切换组。
   - 可直接粘贴的链接：`ss://`、`vmess://`、`vless://`（含 reality）、`trojan://`、`hysteria2://`、`tuic://`、`anytls://`、`socks5://`、`http://`，以及 Surge 的 `名字 = ss, …` 行。
   - shadowtls、ssh、hysteria（v1）、wireguard（endpoint）等出站不在直接支持之列：它们需要手写数据模型 `/etc/sing-box/config.json`，且 mihomo 未必能转换（渲染失败会被拒绝，不会静默丢弃）。
-- 📑 分流管理：把域名、`.list` / `.txt` 等规则集指到出口；默认其余国际走 VPS 直出。
+- 📑 分流管理：给常用应用（YouTube、Netflix、ChatGPT 等）各选一个出口，或把域名、`.list` / `.txt` 等规则集指到出口；默认其余国际走 VPS 直出。
 - 🔀 故障切换组：按探测延迟选择出口，并在出口不可用时切换。
 - 📱 客户端：Android 显示私密 DNS 主机名；iOS 显示 iOS 描述文件入口。两个平台都提供「🌐 DoT 自定义域名」和「✈️ Telegram 出口」。
 - 🛠 运维：重启服务、更新规则库、备份/恢复、DNS 上游、TFO、观测面板、内核（跟发布 / 跟上游，见第 6 节）。

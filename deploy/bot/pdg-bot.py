@@ -391,6 +391,8 @@ ADBLOCK_CANCEL = {"inline_keyboard": [[{"text": "✖️ 取消", "callback_data"
 BACK = {"inline_keyboard": [[{"text": "⬅️ 返回主菜单", "callback_data": "menu"}]]}
 EXIT_BACK = {"inline_keyboard": [[{"text": "⬅️ 返回出口管理", "callback_data": "nav:exit"}],
                                 [{"text": "🏠 主菜单", "callback_data": "menu"}]]}
+APP_BACK = {"inline_keyboard": [[{"text": "⬅️ 返回应用列表", "callback_data": "appx"}],
+                                [{"text": "🏠 主菜单", "callback_data": "menu"}]]}
 RULE_BACK = {"inline_keyboard": [[{"text": "⬅️ 返回分流管理", "callback_data": "nav:rule"}],
                                 [{"text": "🏠 主菜单", "callback_data": "menu"}]]}
 OPS_BACK = {"inline_keyboard": [[{"text": "⬅️ 返回运维", "callback_data": "nav:ops"}],
@@ -425,6 +427,7 @@ def _nav(key):
              {"text": "✏️ 改名", "callback_data": "ren_exit"}],
             [{"text": "🔀 新建故障组", "callback_data": "add_grp"}, {"text": "✏️ 改故障组", "callback_data": "edit_grp"}]]),
         "rule": ("📑 <b>分流管理</b> — 选一项:", [
+            [{"text": "📱 按应用选出口", "callback_data": "appx"}],
             [{"text": "📋 规则", "callback_data": "rules"}, {"text": "➕ 加规则", "callback_data": "add_rule"},
              {"text": "🗑 删规则", "callback_data": "del_rule"}],
             [{"text": "✏️ 改出口", "callback_data": "edit_rule"}, {"text": "📚 加规则集", "callback_data": "add_rs"},
@@ -1341,7 +1344,33 @@ def _wda_on(c=None):
                for r in c.get("route", {}).get("rules", []))
 
 
-# ── 分流优先级: 点名规则 > 自动批量(WDA) > 规则集 / 默认出口 ──────────────────
+# 「按应用选出口」: 每个应用就是一份固定地址的普通规则集, 下载 / 刷新 / 劫持表 / 备份 / 删除
+# 全走规则集那一套, 不另存状态 —— 名字由地址算出来, 认名字就知道是哪个应用。
+# (键, 显示名, 代表域名)。键同时是清单文件名; 代表域名用来查"现在实际走哪个出口"。
+# Telegram 不在这里: 它有自己的 SOCKS5 出口, App 直接连 IP。
+APP_LIST_URL = "https://raw.githubusercontent.com/MetaCubeX/meta-rules-dat/meta/geo/geosite/classical/%s.list"
+APPS = (("youtube", "YouTube", "www.youtube.com"), ("netflix", "Netflix", "www.netflix.com"),
+        ("disney", "Disney+ / Hulu", "www.disneyplus.com"), ("spotify", "Spotify", "open.spotify.com"),
+        ("tiktok", "TikTok", "www.tiktok.com"), ("openai", "ChatGPT", "chatgpt.com"),
+        ("anthropic", "Claude", "claude.ai"), ("google-gemini", "Gemini", "gemini.google.com"),
+        ("twitter", "X", "x.com"), ("instagram", "Instagram", "www.instagram.com"),
+        ("facebook", "Facebook", "www.facebook.com"), ("discord", "Discord", "discord.com"))
+
+
+def _ruleset_name(url):
+    return "rs_" + hashlib.sha1(url.encode()).hexdigest()[:8]
+
+
+_APP_RS = {_ruleset_name(APP_LIST_URL % a[0]): a[0] for a in APPS}
+
+
+def _is_app_rule(r):
+    """「按应用选出口」那几条规则。rule_set 也可能是列表(手改 / 恢复来的), 那种不算。"""
+    rs = r.get("rule_set")
+    return bool(r.get("outbound")) and isinstance(rs, str) and rs in _APP_RS
+
+
+# ── 分流优先级: 点名规则 > 按应用 > 自动批量(WDA) > 规则集 / 默认出口 ──────────────────
 # 内核自上而下第一条命中即止, 所以 route.rules 的**顺序就是优先级**。WDA 那 55 个域名是
 # 自动生成的批量意图, 而用户在 bot 里一个个点名指到出口的规则是具体意图 —— 具体的必须排在
 # 批量的前面, 否则用户那条规则永远轮不到, 而配置里两条都在、面板与「测域名」也都说得通,
@@ -1357,14 +1386,15 @@ def _is_pinned_domain_rule(r):
 
 
 def _wda_insert_idx(rules):
-    """WDA 自动规则该插在 route.rules 的哪个位置: **最后一条用户点名域名规则之后**。
+    """WDA 自动规则该插在 route.rules 的哪个位置: **最后一条用户点名域名规则之后**
+    (「按应用选出口」也是用户亲手选的, 同样排在 WDA 前面)。
 
     重排 WDA 时 rules 不能含 WDA 规则本身(否则它会把自己算成"用户点名规则")。
     新规则集也插在这里: 即使算进了 WDA 也没关系, 随后的 _wda_rule_reorder 会把 WDA 归位。
     一条点名规则都没有时退回原来的位置(reject 之后)—— 那时它前面本来也没有谁会被压过。"""
     idx = 1 if rules and rules[0].get("action") == "reject" else 0
     for i, r in enumerate(rules):
-        if _is_pinned_domain_rule(r):
+        if _is_pinned_domain_rule(r) or _is_app_rule(r):
             idx = i + 1
     return idx
 
@@ -2077,7 +2107,7 @@ def add_ruleset(url, target, label="", behavior=""):
     if low.endswith(".srs"):
         return False, (".srs 是 sing-box 二进制规则集, mihomo 无法读取(收下也不会进运行配置)。\n"
                        "请改用 .list / .txt 文本规则、.yaml provider, 或 mihomo 原生 .mrs。")
-    name = "rs_" + hashlib.sha1(url.encode()).hexdigest()[:8]
+    name = _ruleset_name(url)
     # 下载与解析全在**候选**阶段: 提交之前一个字节都不写进 RS_DIR。旧实现先落盘再 apply_sb,
     # 失败还要自己回退文件与元数据 —— 中间任何异常都会留下半截。
     try:
@@ -2195,6 +2225,71 @@ def del_ruleset(name):
     files.update(_ruleset_hijack_file(m2)[0])      # 删掉之后重算, 不留死域名
     ok, msg = tx_apply("ruleset_del", model_mod=mod, files=files)
     return (True, f"已删除规则集 {label}") if ok else (False, msg)
+
+
+def _app_picked(c):
+    """{应用键: 选定的出口}, 以 model 为准(改出口 / 删出口都只动 model)。"""
+    return {_APP_RS[r["rule_set"]]: r["outbound"] for r in c["route"]["rules"] if _is_app_rule(r)}
+
+
+def set_app_exit(key, target):
+    """某个应用走某出口; target 空 = 跟随默认(删掉它的规则集)。"""
+    app = next((a for a in APPS if a[0] == key), None)
+    if not app:
+        return False, "没有这个应用, 重开列表再试"
+    _, label, host = app
+    url = APP_LIST_URL % key; name = _ruleset_name(url)
+    c = load(); cur = _app_picked(c).get(key)
+    if target and target not in exit_tags(c):
+        return False, f"出口 {target} 不存在, 重开列表再试"
+    if (target or None) == cur:
+        return True, f"{label} 已经是{('走 ' + cur) if cur else '跟随默认'}, 未改动"
+    meta = _rs_meta()
+    if not target:
+        ok, msg = del_ruleset(name)
+    elif cur and name in meta:                       # 清单已在: 只换出口, 不重新下载
+        def mod(cc):
+            for r in cc["route"]["rules"]:
+                if r.get("rule_set") == name:
+                    r["outbound"] = target
+        meta[name]["outbound"] = target
+        ok, msg = tx_apply("app_exit", model_mod=mod, files={
+            "rs_meta": json.dumps(meta, ensure_ascii=False, indent=2).encode("utf-8")})
+    else:
+        ok, msg = add_ruleset(url, target, label)
+    if not ok:
+        return False, msg
+    real, why = _singbox_route(host)
+    out = f"{label} → <b>{target}</b>" if target else f"{label} 已改回跟随默认, 现在走 <b>{real}</b>"
+    if target and real != target:                    # 选了却没生效, 当场说清楚被谁挡住
+        out += (f"\n⚠️ 但 <code>{host}</code> 先命中了「{_esc(why)}」, 实际走 <b>{real}</b>。"
+                "要让这里生效, 先删掉或改掉那一条。")
+    return True, out + "\n已经打开的 App 要重开一次才会换过去。"
+
+
+def _app_page():
+    """应用列表: 按钮上写**实际**走的出口(按现有规则推算), 选了却被别的规则挡住的标 ⚠️。"""
+    c = load(); picked = _app_picked(c); btns = []
+    for key, label, host in APPS:
+        real, _ = _singbox_route(host); want = picked.get(key)
+        mark = "" if not want else ("✓ " if want == real else "⚠️ ")
+        btns.append({"text": f"{mark}{label} · {real}", "callback_data": "appk:" + key})
+    rows = [btns[i:i + 2] for i in range(0, len(btns), 2)]
+    rows.extend(_back_rows(RULE_BACK))
+    return ("📱 <b>按应用选出口</b> — 点一个应用, 选它走哪个出口。\n"
+            "✓ = 单独选过; ⚠️ = 选过, 但被别的规则先匹配; 没标的跟着现有规则走。\n"
+            "先后: 单独加的域名 › 这里 › WDA 解锁 › 规则集 › 默认出口。", {"inline_keyboard": rows})
+
+
+def _app_pick(key):
+    app = next((a for a in APPS if a[0] == key), None)
+    if not app:
+        return "没有这个应用, 重开列表再试", APP_BACK
+    c = load(); cur = _app_picked(c).get(key)
+    rows = [[{"text": ("✓ " if t == cur else "") + t, "callback_data": f"appx:{key}:{t}"}] for t in exit_tags(c)]
+    rows.append([{"text": ("" if cur else "✓ ") + "跟随默认", "callback_data": f"appx:{key}:"}])
+    rows.extend(_back_rows(APP_BACK))
+    return f"📱 <b>{app[1]}</b> 走哪个出口?", {"inline_keyboard": rows}
 
 
 def refresh_rulesets():
@@ -5155,6 +5250,15 @@ def _handle_cb_inner(chat, mid, data, uid=None):
     if data.startswith("ero:"):
         _, idx, target = data.split(":", 2)
         ok, msg = reassign_rule(int(idx), target); edit(chat, mid, msg if ok else ("❌ " + msg), RULE_BACK); return
+    if data == "appx":
+        edit(chat, mid, *_app_page()); return
+    if data.startswith("appk:"):
+        edit(chat, mid, *_app_pick(data[5:])); return
+    if data.startswith("appx:"):
+        _, key, target = data.split(":", 2)
+        edit(chat, mid, "⏳ 正在设置…", APP_BACK)
+        ok, msg = set_app_exit(key, target)
+        edit(chat, mid, ("✅ " if ok else "❌ ") + msg, APP_BACK); return
     if data == "order_exit":
         state[chat] = "order_exit"
         cur = [o["tag"] for o in load()["outbounds"]]
