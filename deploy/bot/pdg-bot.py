@@ -3249,7 +3249,10 @@ def add_rule(domain, target):
     is_wda = _wda_rule_pred()
     def mod(cc):
         for r in cc["route"]["rules"]:
-            if r.get("outbound") == target and "rule_set" not in r and not is_wda(r):
+            # 按入口匹配的规则(Telegram 专属出口)不能并: 域名塞进去就成了"入口 且 域名",
+            # 内核配置表达不了, 整笔事务会被拒 —— 用户只看到加规则失败。
+            if (r.get("outbound") == target and "rule_set" not in r and "inbound" not in r
+                    and not is_wda(r)):
                 r.setdefault("domain_suffix", [])
                 if domain not in r["domain_suffix"]:
                     r["domain_suffix"].append(domain)
