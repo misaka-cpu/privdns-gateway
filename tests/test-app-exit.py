@@ -300,6 +300,59 @@ eq("规则指的正好是默认出口: 仍写「规则」, 不说成默认", btn
 head = tap("appx")[0]
 eq("页面说明里两种写法都解释了", "默认(…)" in head and "规则(…)" in head, True)
 
+# ══ 3b. 删出口: 选了它的应用回到「跟随默认」, 默认出口也删得掉 ═════════════════════
+def dangling():
+    c = bot.load()
+    return [r["outbound"] for r in c["route"]["rules"] if r.get("outbound") and r["outbound"] not in bot.exit_tags(c)]
+
+
+def pick_and_pin():
+    must("应用", bot.set_app_exit("openai", "hk"))
+    must("另一个应用", bot.set_app_exit("netflix", "us"))
+    must("点名", bot.add_rule("pinned.example", "hk"))
+
+
+reset()
+pick_and_pin()
+must("大清单", bot.add_ruleset(BIG, "hk", "大清单"))
+text, _ = tap("delx:hk")
+eq("删出口: 点名是哪个应用受影响, 不提没关系的", (text.startswith("✅ 已删除 hk"), "ChatGPT" in text, "Netflix" in text, "默认出口" in text),
+   (True, True, False, False))
+eq("删出口: 选了它的应用不再算单独选过, 别的应用不动", bot._app_picked(bot.load()), {"netflix": "us"})
+eq("删出口: 单独加的域名改走默认出口", (route("pinned.example"), dangling()), ("jp", []))
+eq("删出口: 普通规则集改走默认出口, 元数据跟着改", (route("only-big.example"), bot._rs_meta()[bot._ruleset_name(BIG)]["outbound"]), ("jp", "jp"))
+eq("删出口: 只删那个应用的清单", sorted(os.listdir(bot.RS_DIR)),
+   sorted(bot._ruleset_name(u) + ".json" for u in (BIG, bot.APP_LIST_URL % "netflix")))
+eq("删出口: 劫持表里不留那个应用独有的域名", "full:exact-openai.example" in read(RULES + "ruleset_hijack.txt"), False)
+must("删大清单", bot.del_ruleset(bot._ruleset_name(BIG)))
+tap("fin:us")
+eq("之后换默认出口: 那个应用跟着走", (route("chatgpt.com"), btn(tap("appx")[1])["appk:openai"]), ("us", "ChatGPT · 默认(us)"))
+
+reset(final="hk")
+pick_and_pin()
+text, _ = tap("delx:hk")
+eq("默认出口正是它、又有规则指着它: 也删得掉, 没有悬空规则", (text.startswith("✅ 已删除 hk"), "hk" in bot.exit_tags(bot.load()), dangling()),
+   (True, False, []))
+eq("默认出口换成了哪个, 当场说", ("默认出口原来是它, 已换成 <b>jp</b>" in text, bot.load()["route"]["final"]), (True, "jp"))
+eq("指着它的都改走新的默认出口", (route("pinned.example"), route("chatgpt.com"), route("www.netflix.com")), ("jp", "jp", "us"))
+
+reset()
+bot.apply_sb(lambda c: c["outbounds"].append({"type": "urltest", "tag": "grp", "outbounds": ["hk"]}))
+must("应用选故障组", bot.set_app_exit("openai", "grp"))
+text, _ = tap("delx:hk")
+eq("组里最后一个成员删掉、组跟着没了: 选了组的应用也改回默认",
+   ("ChatGPT" in text, "grp" in bot.exit_tags(bot.load()), bot._app_picked(bot.load()), dangling()), (True, False, {}, []))
+
+reset()
+pick_and_pin()
+s1 = state()
+old_check, tx.VALIDATORS["mihomo_check"] = tx.VALIDATORS["mihomo_check"], lambda path, data, ctx: (False, "内核不收")
+text, _ = tap("delx:hk")
+tx.VALIDATORS["mihomo_check"] = old_check
+eq("删出口失败: 报失败、一个字节没变", (text[:1], state() == s1), ("❌", True))
+eq("删不存在的 / 本机直连出口: 报失败、一个字节没变",
+   ([tap("delx:" + t)[0][:1] for t in ("没这个出口", "jp")], state() == s1), (["❌", "❌"], True))
+
 # ══ 4. 一起修的两处老问题 ═════════════════════════════════════════════════════
 reset()
 must("Telegram", bot.set_tg_exit("hk"))

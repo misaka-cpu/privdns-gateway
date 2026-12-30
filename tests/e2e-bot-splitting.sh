@@ -411,6 +411,40 @@ else
   bad "8d 删出口路径没跑起来: $(head -3 $E2E_TMP/e2e-bs8d.out)"
 fi
 
+# 8d2. 要删的出口正好是默认出口、又有规则指着它: 曾经被真 mihomo -t 拒掉(proxy not found), 怎么点都删不掉
+botpy > $E2E_TMP/e2e-bs8d2.out 2>&1 <<'PY'
+import sys
+sys.path.insert(0, "/opt/pdg-bot")
+import bot
+said = []
+bot.edit = lambda chat, mid, text, kb=None: said.append(text)
+bot.send = lambda *a, **k: None
+bot.send_plain = lambda *a, **k: None
+was = bot.load()["route"]["final"]
+bot.apply_sb(lambda c: c["outbounds"].append({"type": "shadowsocks", "tag": "e-last", "server": "198.51.100.9",
+                                              "server_port": 8388, "method": "aes-128-gcm", "password": "x"}))
+bot.handle_cb(1, 9, "fin:e-last")
+bot.add_rule("lastexit.example", "e-last")
+print("READY", bot.load()["route"]["final"], bot._singbox_route("lastexit.example")[0])
+bot.handle_cb(1, 9, "delx:e-last")
+c = bot.load()
+print("GONE", "e-last" not in bot.exit_tags(c))
+print("DANGLING", [r["outbound"] for r in c["route"]["rules"] if r.get("outbound") and r["outbound"] not in bot.exit_tags(c)])
+print("SAME", c["route"]["final"] == bot._singbox_route("lastexit.example")[0] != "e-last")
+print("SAID", said[-1].splitlines()[0][:160])
+bot.del_rule("lastexit.example")
+bot.handle_cb(1, 9, "fin:" + was)
+print("BACK", bot.load()["route"]["final"] == was)
+PY
+if grep -q '^READY e-last e-last$' $E2E_TMP/e2e-bs8d2.out && grep -q '^GONE True$' $E2E_TMP/e2e-bs8d2.out \
+   && grep -q '^DANGLING \[\]$' $E2E_TMP/e2e-bs8d2.out && grep -q '^SAME True$' $E2E_TMP/e2e-bs8d2.out; then
+  ok "8d2 正被规则指着的默认出口也删得掉, 规则改走新的默认出口"
+else
+  bad "8d2 $(tr '\n' ' ' < $E2E_TMP/e2e-bs8d2.out | cut -c1-400)"
+fi
+grep -q '^BACK True$' $E2E_TMP/e2e-bs8d2.out && ok "8d2 默认出口已改回" || bad "8d2 默认出口没改回, 后面几格的前提变了"
+mihomo_sane "8d2"
+
 # 8e. 规则集: 从本地 HTTP 源真加一个 .list, 看它进不进 mihomo 运行配置
 echo
 python3 - > $E2E_TMP/e2e-rs-srv.log 2>&1 <<'PY' &

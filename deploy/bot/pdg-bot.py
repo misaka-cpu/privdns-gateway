@@ -2204,31 +2204,37 @@ def _rs_items():
     """[(name, 显示文字)] 供选择键盘用。"""
     return [(n, (i.get("label") or n) + f" · {i.get('count', '?')}条") for n, i in _rs_meta().items()]
 
+def _drop_rulesets(meta, names):
+    """从元数据里去掉这几份规则集。返回 (新元数据, 给事务用的 files: 删文件 + 元数据 + 劫持表)。"""
+    files = {}; left = dict(meta)
+    for name in names:
+        path = left.pop(name, {}).get("path")
+        for p_ in {path, os.path.join(RS_DIR, name + ".json"), os.path.join(RS_DIR, name + ".mrs")}:
+            if p_ and os.path.dirname(p_) == RS_DIR and os.path.exists(p_):
+                files["ruleset:" + os.path.basename(p_)] = None      # None = 本次要删掉它
+    files["rs_meta"] = json.dumps(left, ensure_ascii=False, indent=2).encode("utf-8")
+    files.update(_ruleset_hijack_file(left)[0])      # 删掉之后重算, 不留死域名
+    return left, files
+
+
 def del_ruleset(name):
     """删规则集: model 规则、规则集文件、元数据**一笔事务**。
 
     旧实现是 apply_sb 成功之后才去删文件与元数据 —— 中间失败就会留下"内核已经不引用它了,
     文件和元数据还在"的残留, 下次渲染又把它算进来。"""
-    m = _rs_meta(); info = m.get(name, {}); path = info.get("path")
-    label = info.get("label") or name              # 删前取显示名(删完 meta 就没了)
+    m = _rs_meta()
+    label = m.get(name, {}).get("label") or name   # 删前取显示名(删完 meta 就没了)
 
     def mod(cc):
         cc["route"]["rule_set"] = [r for r in cc["route"].get("rule_set", []) if r.get("tag") != name]
         cc["route"]["rules"] = [r for r in cc["route"]["rules"] if r.get("rule_set") != name]
 
-    files = {}
-    for p_ in {path, os.path.join(RS_DIR, name + ".json"), os.path.join(RS_DIR, name + ".mrs")}:
-        if p_ and os.path.dirname(p_) == RS_DIR and os.path.exists(p_):
-            files["ruleset:" + os.path.basename(p_)] = None      # None = 本次要删掉它
-    m2 = dict(m); m2.pop(name, None)
-    files["rs_meta"] = json.dumps(m2, ensure_ascii=False, indent=2).encode("utf-8")
-    files.update(_ruleset_hijack_file(m2)[0])      # 删掉之后重算, 不留死域名
-    ok, msg = tx_apply("ruleset_del", model_mod=mod, files=files)
+    ok, msg = tx_apply("ruleset_del", model_mod=mod, files=_drop_rulesets(m, [name])[1])
     return (True, f"已删除规则集 {label}") if ok else (False, msg)
 
 
 def _app_picked(c):
-    """{应用键: 选定的出口}, 以 model 为准(改出口 / 删出口都只动 model)。"""
+    """{应用键: 选定的出口}, 以 model 为准(单条改规则的出口时只动 model, 元数据可能是旧的)。"""
     return {_APP_RS[r["rule_set"]]: r["outbound"] for r in c["route"]["rules"] if _is_app_rule(r)}
 
 
@@ -3560,6 +3566,61 @@ def rename_exit(old, new):
     if not ok:
         return False, msg
     return True, f"✅ 出口 <b>{old}</b> 已改名 <b>{new}</b>, 分流规则/故障组/默认出口里的引用已同步。"
+
+def _cut_exit(c, tag):
+    """在 model 上去掉一个出口, 连同因此变空的故障组。返回 (默认出口, 去掉的那些名字)。
+
+    **先定默认出口, 再改规则**: 被删的正好是默认出口时, 先改规则等于把规则又指回它自己,
+    内核校验不过, 整笔被拒 —— 用户只看到一段英文, 出口怎么都删不掉。"""
+    had = {o.get("tag") for o in c["outbounds"]}
+    c["outbounds"] = [o for o in c["outbounds"] if o.get("tag") != tag]
+    for o in c["outbounds"]:
+        if o.get("type") == "urltest":
+            o["outbounds"] = [m for m in o.get("outbounds", []) if m != tag]
+    c["outbounds"] = [o for o in c["outbounds"] if not (o.get("type") == "urltest" and not o.get("outbounds"))]
+    live = {o.get("tag") for o in c["outbounds"]}
+    if c["route"].get("final") not in live:
+        c["route"]["final"] = next(iter(exit_tags(c)), "direct")
+    for r in c["route"]["rules"]:
+        if r.get("outbound") and r["outbound"] not in live:
+            r["outbound"] = c["route"]["final"]
+    return c["route"]["final"], had - live
+
+
+def del_exit(tag):
+    """删出口 / 故障组, 一笔事务。指着它的规则改走默认出口; 「按应用选出口」里选了它的应用改回
+    「跟随默认」(删掉那份规则集) —— 只改去向的话, 它会一直算"单独选过", 以后换默认出口不跟着走。"""
+    c = load()
+    if tag not in deletable_tags(c):
+        return False, f"出口 {tag} 不存在或不能删, 重开列表再试"
+    was = c["route"].get("final"); picked = _app_picked(c)
+    final, gone = _cut_exit(c, tag)              # 只在内存里算, 盘上的下面那笔事务里改
+    apps = [a for a in APPS if picked.get(a[0]) in gone]
+    names = {_ruleset_name(APP_LIST_URL % a[0]) for a in apps}
+
+    def mod(cc):
+        cc["route"]["rule_set"] = [r for r in cc["route"].get("rule_set", []) if r.get("tag") not in names]
+        cc["route"]["rules"] = [r for r in cc["route"]["rules"] if not (_is_app_rule(r) and r["rule_set"] in names)]
+        _cut_exit(cc, tag)
+
+    meta = _rs_meta(); stale = [k for k, v in meta.items() if v.get("outbound") in gone]
+    for k in stale:                                  # 元数据也记着目标出口, 同一笔改
+        meta[k]["outbound"] = final
+    files = {}
+    if names:
+        files = _drop_rulesets(meta, names)[1]
+    elif stale:
+        files["rs_meta"] = json.dumps(meta, ensure_ascii=False, indent=2).encode("utf-8")
+    ok, msg = tx_apply("exit_del", model_mod=mod, files=files)
+    if not ok:
+        return False, msg
+    out = f"已删除 {tag}"
+    if final != was:
+        out += f"\n默认出口原来是它, 已换成 <b>{final}</b>。"
+    if apps:
+        out += "\n这些应用原来走它, 已改回跟随默认: " + "、".join(a[1] for a in apps) + "。"
+    return True, out
+
 
 def urltest_groups(c):
     return [o["tag"] for o in c["outbounds"] if o.get("type") == "urltest"]
@@ -5566,22 +5627,8 @@ def _handle_cb_inner(chat, mid, data, uid=None):
                    + "\n· ".join(str(x)[:120] for x in rs_failed[:5]))
         edit(chat, mid, msg, OPS_BACK); return
     if data.startswith("delx:"):
-        tag = data[5:]
-        def mod(c):
-            c["outbounds"] = [o for o in c["outbounds"] if o.get("tag") != tag]
-            for o in c["outbounds"]:
-                if o.get("type") == "urltest":
-                    o["outbounds"] = [m for m in o.get("outbounds", []) if m != tag]
-            c["outbounds"] = [o for o in c["outbounds"]
-                              if not (o.get("type") == "urltest" and not o.get("outbounds"))]
-            live = {o["tag"] for o in c["outbounds"]}
-            for r in c["route"]["rules"]:
-                if r.get("outbound") and r["outbound"] not in live:
-                    r["outbound"] = c["route"].get("final", "hk")
-            if c["route"].get("final") not in live:
-                c["route"]["final"] = next((t for t in exit_tags(c)), "direct")
-        ok, msg = apply_sb(mod)
-        edit(chat, mid, f"✅ 已删除 {tag}" if ok else msg, EXIT_BACK); return
+        ok, msg = del_exit(data[5:])
+        edit(chat, mid, ("✅ " if ok else "❌ ") + msg, EXIT_BACK); return
     if data.startswith("fin:"):
         tag = data[4:]
         ok, msg = apply_sb(lambda c: c["route"].__setitem__("final", tag))
