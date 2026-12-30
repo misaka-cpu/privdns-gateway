@@ -1359,7 +1359,8 @@ def _is_pinned_domain_rule(r):
 def _wda_insert_idx(rules):
     """WDA 自动规则该插在 route.rules 的哪个位置: **最后一条用户点名域名规则之后**。
 
-    传进来的 rules 必须已经不含 WDA 规则本身(否则它会把自己算成"用户点名规则")。
+    重排 WDA 时 rules 不能含 WDA 规则本身(否则它会把自己算成"用户点名规则")。
+    新规则集也插在这里: 即使算进了 WDA 也没关系, 随后的 _wda_rule_reorder 会把 WDA 归位。
     一条点名规则都没有时退回原来的位置(reject 之后)—— 那时它前面本来也没有谁会被压过。"""
     idx = 1 if rules and rules[0].get("action") == "reject" else 0
     for i, r in enumerate(rules):
@@ -2126,8 +2127,9 @@ def add_ruleset(url, target, label="", behavior=""):
         cc["route"]["rule_set"] = [r for r in cc["route"]["rule_set"] if r.get("tag") != name]
         cc["route"]["rule_set"].append({"tag": name, "type": "local", "format": fmt, "path": path})
         cc["route"]["rules"] = [r for r in cc["route"]["rules"] if r.get("rule_set") != name]
-        idx = 1 if cc["route"]["rules"] and cc["route"]["rules"][0].get("action") == "reject" else 0
-        cc["route"]["rules"].insert(idx, {"rule_set": name, "outbound": target})
+        # 排在用户点名的域名规则之后: 插在最前面的话, 大清单会盖住先前一条条点名的规则。
+        cc["route"]["rules"].insert(_wda_insert_idx(cc["route"]["rules"]),
+                                    {"rule_set": name, "outbound": target})
 
     # 元数据必须**先**落地: mihomo 的 rule-providers 是从 RS_META 生成的, 后写就意味着本次
     # 渲染看不到这个规则集 —— 规则会被当成"翻译不了"丢掉, 而用户已经收到"已添加"。
