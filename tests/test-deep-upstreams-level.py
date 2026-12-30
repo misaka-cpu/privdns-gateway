@@ -5,10 +5,15 @@
 手机根本没感觉 —— 于是这条黄灯时不时亮一下, 亮了也没事可做。现在分开数:
 查询真没解析出来(entry err), 或者同一组上游老出错, 才黄; 偶尔一次只写次数。
 
+出错时还要写明是哪个上游、在多久以前: 只写「国内 53 次」的话, 有三个国内上游, 看不出该换谁(2026-12-30 真遇到过)。
+
 日志行的形状是钉定的 mosdns v5.3.4 真跑出来的(2026-12-29), 不是照着代码猜的。
 """
+import datetime
 import os
 import sys
+import time
+import types
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "deploy/bot"))
@@ -25,8 +30,18 @@ def t(name, cond, extra=""):
 TS = "2026-12-29T19:01:20.653+0800\tWARN\t"
 
 
-def up(tag, addr="udp://192.0.2.53:53", err="context deadline exceeded"):
-    return TS + tag + '\tupstream error\t{"uqid": 1, "qname": "secret-name.example.com.", "qclass": 1, "qtype": 1, "upstream": "%s", "error": "%s"}' % (addr, err)
+NOW = 1798542080.0          # 就是 TS 那一刻; 「几分钟前」按它算
+
+
+def at(minutes, tz="+0800"):
+    """NOW 之前 minutes 分钟的那一行开头。机器是 UTC 时 mosdns 写的是 Z, 不是 +0000。"""
+    z = datetime.timezone.utc if tz == "Z" else datetime.timezone(datetime.timedelta(hours=8))
+    d = datetime.datetime.fromtimestamp(NOW - minutes * 60 - 5, z)
+    return d.strftime("%Y-%m-%dT%H:%M:%S.") + "%03d" % (d.microsecond // 1000) + tz + "\tWARN\t"
+
+
+def up(tag, addr="udp://192.0.2.53:53", err="context deadline exceeded", ts=TS):
+    return ts + tag + '\tupstream error\t{"uqid": 1, "qname": "secret-name.example.com.", "qclass": 1, "qtype": 1, "upstream": "%s", "error": "%s"}' % (addr, err)
 
 
 def entry(err):
@@ -37,6 +52,7 @@ def run(lines, rc=0, dead=()):
     checks._upstreams_of = lambda tag: {"remote_upstream": ["r1", "r2"], "local_upstream": ["l1", "l2", "l3"]}[tag]
     checks._probe_upstream = lambda a: (a, None, "不可达/超时") if a in dead else (a, 12, "")
     checks._run = lambda cmd, t=10: (rc, "\n".join(lines), "")
+    checks.time = types.SimpleNamespace(time=lambda: NOW, monotonic=time.monotonic)
     return checks.check_deep_upstreams()
 
 
@@ -75,6 +91,30 @@ lv, _, d = run([], dead=("r1", "r2"))
 t("一组全探不通 → 仍红(原来的判据没动)", lv == "fail" and "0/2" in d, (lv, d))
 lv, _, d = run(bad * 9)
 t("输出里没有域名、没有手机地址", "secret-name" not in d and "10.9.8.7" not in d, d)
+
+# 是哪个上游、在多久以前
+A, B, DOH = "udp://192.0.2.1:53", "udp://192.0.2.2:53", "https://192.0.2.3/dns-query"
+lv, _, d = run([up("local_upstream", A, ts=at(45 - i % 8)) for i in range(51)] + [up("local_upstream", DOH, ts=at(40))] * 2)
+t("写明是哪个上游、各多少次, 多的在前", "出错的是 国内 %s 51 次、国内 %s 2 次" % (A, DOH) in d and "近1h上游错误 53 次(国内 53)" in d, d)
+t("写明从多久以前到多久以前", d.endswith(", 从 45 分钟前到 38 分钟前"), d)
+lv, _, d = run([up("local_upstream", A, ts=at(30, "Z")), up("local_upstream", A, ts=at(7, "Z"))])
+t("机器是 UTC(时刻以 Z 结尾)也认得", d.endswith(", 从 30 分钟前到 7 分钟前"), d)
+lv, _, d = run([up("local_upstream", A, ts=at(12))])
+t("只有一次 → 写一个时刻", d.endswith("国内 %s 1 次, 都在 12 分钟前" % A), d)
+lv, _, d = run([up("local_upstream", A, ts=at(50)), up("local_upstream", A, ts=at(0))])
+t("一直到现在还在出错 → 看得出来", d.endswith(", 从 50 分钟前到刚才"), d)
+lv, _, d = run([up("remote_upstream", A, ts=at(3)), up("local_upstream", A, ts=at(3))])
+t("同一个地址在两组里 → 分开写", "国内 %s 1 次、国际 %s 1 次" % (A, A) in d or "国际 %s 1 次、国内 %s 1 次" % (A, A) in d, d)
+lv, _, d = run([up("local_upstream", "udp://192.0.2.%d:53" % i, ts=at(3)) for i in range(1, 8)])
+t("上游很多 → 只列前 4 个, 其余合起来写", d.count("udp://192.0.2.") == 4 and "另外 3 个共 3 次" in d, d)
+lv, _, d = run(['{"level":"warn","logger":"local_upstream","msg":"upstream error"}'] * 2)
+t("日志换了格式 → 说没认出是哪个, 不写时刻, 不报错", "其它 (没认出是哪个) 2 次" in d and "分钟前" not in d and "刚才" not in d, d)
+for name, bad_line in (("截断的", up("local_upstream", A)[:-40]), ("地址不是文字", up("local_upstream", A).replace('"%s"' % A, "7")),
+                       ("地址里有空白", up("local_upstream", "udp://1 secret-name")), ("整段不是对象", TS + "local_upstream\tupstream error\t[1]")):
+    lv, _, d = run([bad_line])
+    t("认不出地址(%s)→ 照数, 不带出原文" % name, "国内 (没认出是哪个) 1 次" in d and "secret-name" not in d and "国内 1)" in d, d)
+lv, _, d = run([up("local_upstream", A, ts=at(-9))])
+t("时钟往回拨过 → 不写负数", d.endswith("都在刚才"), d)
 
 print("────────────────────────────────────────")
 print("通过 %d, 失败 %d" % (P[0], F[0]))

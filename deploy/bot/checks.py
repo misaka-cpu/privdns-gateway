@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PrivDNS Gateway 只读检查库。doctor.py 跑全部, healthcheck.py 跑子集。
 每个 check() 返回 (level, label, detail), level ∈ 'ok'|'warn'|'fail'|'info'。只读, 不改任何东西。"""
-import os, re, json, hashlib, ipaddress, platform, socket, ssl, subprocess, sys, threading, time, urllib.request, urllib.error
+import datetime, os, re, json, hashlib, ipaddress, platform, socket, ssl, subprocess, sys, threading, time, urllib.request, urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nftscan  # noqa: E402  与迁移前置门共用的 input 链冲突判据(单一来源)
@@ -1921,16 +1921,38 @@ _NOANS_WARN = 3    # 近 1h 没解析出来的查询到这个数才黄
 _NOANS_ERRS = ("all upstream servers failed", "context deadline exceeded")
 
 def _mosdns_errors(log):
-    """返回 ({组名: 上游出错次数}, 没解析出来的查询次数)。"""
-    groups, noans = {}, 0
+    """返回 ({组名: 上游出错次数}, 没解析出来的查询次数, {(组名, 上游地址): 次数}, [每次出错的时刻])。"""
+    groups, noans, who, when = {}, 0, {}, []
     for ln in log.splitlines():
         f = ln.split("\t")                                  # 时刻 级别 插件名 消息 {json}
         if "upstream error" in ln:                          # 行形变了也照数, 只是归不了组
             g = _UPERR_GROUPS.get(f[2], "其它") if len(f) >= 4 else "其它"
             groups[g] = groups.get(g, 0) + 1
+            try:                                            # 只取上游地址: 同一段里还有手机查的域名
+                addr = json.loads(f[4])["upstream"]
+            except (IndexError, KeyError, TypeError, ValueError):
+                addr = None
+            if not (isinstance(addr, str) and re.fullmatch(r"[!-~]{1,200}", addr)):
+                addr = None
+            who[(g, addr)] = who.get((g, addr), 0) + 1
+            try:                                            # 时区写成 +0800; 机器是 UTC 时写 Z, 两种 %z 都认
+                when.append(datetime.datetime.strptime(f[0], "%Y-%m-%dT%H:%M:%S.%f%z").timestamp())
+            except ValueError:
+                pass
         elif "entry err" in ln and any(e in ln for e in _NOANS_ERRS):
             noans += 1
-    return groups, noans
+    return groups, noans, who, when
+
+def _uperr_where(who, when, now):
+    """写明是哪个上游出错、在多久以前。时刻说成「几分钟前」: 机器是 UTC, 摆绝对时间容易看错。"""
+    top = sorted(who.items(), key=lambda kv: (-kv[1], str(kv[0])))
+    s = "、".join("%s %s %d 次" % (g, a or "(没认出是哪个)", n) for (g, a), n in top[:4])
+    if len(top) > 4:
+        s += "、另外 %d 个共 %d 次" % (len(top) - 4, sum(n for _, n in top[4:]))
+    if when:
+        far, near = (" %d 分钟前" % n if n > 0 else "刚才" for n in (int((now - x) // 60) for x in (min(when), max(when))))
+        s += ", 都在%s" % far if far == near else ", 从%s到%s" % (far, near)
+    return s
 
 def check_deep_upstreams():
     rank = {"ok": 0, "warn": 1, "fail": 2}; level = "ok"; parts = []
@@ -1952,13 +1974,14 @@ def check_deep_upstreams():
                 level = max(level, "warn", key=rank.get); seg += f" ⚠️挂:{'; '.join(bad)}"
             parts.append(seg)
     rc, log, _ = _run(["journalctl", "-u", "mosdns", "--since", "-1h", "--no-pager", "-o", "cat"], t=8)
-    groups, noans = _mosdns_errors(log)
+    groups, noans, who, when = _mosdns_errors(log)
     if rc != 0:                                             # 没读到 ≠ 没出错
         parts.append("近1h的 mosdns 日志没读到, 不知道上游出没出错"); level = max(level, "warn", key=rank.get)
     if groups:
         parts.append("近1h上游错误 %d 次(%s)%s" % (
             sum(groups.values()), "、".join("%s %d" % kv for kv in sorted(groups.items())),
             "" if noans else ", 没看到查询因此解析失败"))
+        parts.append("出错的是 " + _uperr_where(who, when, time.time()))
     if noans:
         parts.append(f"近1h有 {noans} 次查询没解析出来")
     if noans >= _NOANS_WARN or max(groups.values(), default=0) >= _UPERR_WARN:
