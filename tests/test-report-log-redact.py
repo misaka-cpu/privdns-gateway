@@ -83,11 +83,23 @@ def fake_run(cmd, t=15):
     if cmd[0] == "journalctl":                       # 真的 journalctl 加了 --no-hostname 才不写主机名
         s = "\n".join(LINES.values())
         return s.replace("+0800 gw ", "+0800 ") if "--no-hostname" in cmd else s.replace("+0800 gw ", "+0800 my-gateway ")
-    return {"hostname": "my-gateway", "python3": DOCTOR}.get(
+    return {"hostname": "my-gateway"}.get(
         cmd[0], "监听 10.9.8.1:7893 [::]:853 [2001:db8:5::9]:41641 [fe80::1:2ff:fe03:4]%eth0:546 (stub)")
 
 
+# 真 systemd 上自检会往标准错误写一行定时器状态(2026-12-30 的真报告里就有), 以前被拼在 JSON 后面
+TIMER = "health-timer: sub=waiting next_mono=1d 13h 24min 33.239881s next_real="
+ERR = [TIMER + "\nTraceback: secret-site.example 解析不了"]
+sub_calls = []
+
+
+def fake_sub(cmd, **kw):
+    sub_calls.append((cmd, kw))
+    return types.SimpleNamespace(stdout=DOCTOR + "\n", stderr=ERR[0] + "\n" if ERR[0] else "", returncode=1)
+
+
 report.run = fake_run
+report.subprocess = types.SimpleNamespace(run=fake_sub)
 report.run_rc = lambda cmd, t=15: (0, "ip saddr 10.9.8.0/24 accept")
 report.checks = types.SimpleNamespace(
     _cert_path=lambda: "/x/fullchain.pem", _dot_domain=lambda: "dot.example", _cert_cn=lambda: "dot.example",
@@ -112,6 +124,51 @@ t("整份报告(--redact-ip): 公网与链路本地 IPv6 都盖住, [::] 照旧"
 t("自检段: 两类点名都盖住, 其余读得懂", all(w in body for w in (
     "[REDACTED_DOMAIN] 本该走 hk, 实际走 DIRECT", "[REDACTED_DOMAIN](反代→http://192.168.100.10:80, 表→http://192.168.100.11:80)", "分流优先级")), body[:900])
 t("自检段: 探测目标与文件名照旧", all(w in body for w in ("www.qq.com →", "design-lan-panels.md", "versions.sh", "geosite_cn.txt")), body[:900])
+
+
+def sec(text, title):
+    """取一段的正文; 没有这一段就是 None。"""
+    head = "===== %s =====\n" % title
+    return text.split(head, 1)[1].split("\n\n=====", 1)[0].rstrip() if head in text else None
+
+
+def items(text):
+    """自检段里的各项名字; 解不开就是 None。"""
+    try:
+        return [x["check"] for x in json.loads(sec(text, J))]
+    except (TypeError, ValueError):
+        return None
+
+
+J, E = "自检 doctor --json", "自检另外打出的(标准错误)"
+t("自检段是一段完整的 JSON, 三项都在", items(body) == ["分流优先级", "内网面板: 反代路由对账", "国内解析"], sec(body, J))
+t("定时器状态那行单列一段, 没有丢", TIMER in (sec(body, E) or "") and TIMER not in sec(body, J), sec(body, E))
+t("单列的那段同样盖住域名", "secret-site" not in sec(body, E) and "[REDACTED_DOMAIN] 解析不了" in sec(body, E), sec(body, E))
+t("自检照旧用 --json 跑, 15 秒封顶", sub_calls and sub_calls[-1][0] == ["python3", "/opt/pdg-bot/doctor.py", "--json"] and sub_calls[-1][1].get("timeout") == 15, sub_calls[-1:])
+ERR[0] = ""
+b = collect("--redact-ip")
+t("没有多打东西时不出那一段", sec(b, E) is None and items(b), b[:300])
+ERR[0] = TIMER
+for args in ((), ("--full",)):
+    b = collect(*args)
+    t("%s: 也分成两段, JSON 解得开" % (" ".join(args) or "默认模式"), len(items(b) or ()) == 3 and sec(b, E) == TIMER, b[:300])
+
+
+def boom(cmd, **kw):
+    raise TimeoutError("timed out")
+
+
+report.subprocess = types.SimpleNamespace(run=boom)
+try:
+    b = collect("--redact-ip")
+except TimeoutError as e:
+    b = "报告没出来: %s" % e
+t("自检跑不起来 → 照旧写明执行失败, 报告照出", sec(b, J) == "(执行失败: timed out)", b[:300])
+report.subprocess = types.SimpleNamespace(run=lambda cmd, **kw: types.SimpleNamespace(stdout="", stderr="Traceback: 坏了", returncode=1))
+b = collect("--redact-ip")
+t("自检自己崩了 → 报错留在报告里", sec(b, J) == "(无输出)" and sec(b, E) == "Traceback: 坏了", b[:300])
+report.subprocess = types.SimpleNamespace(run=fake_sub)
+
 NAMES = set()
 tree = ast.parse((ROOT / "deploy/bot/checks.py").read_text(encoding="utf-8"))
 docs = {id(n.body[0].value) for n in ast.walk(tree) if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef))

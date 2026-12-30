@@ -126,6 +126,14 @@ def run_rc(cmd, t=15):
     except Exception as e:  # noqa: BLE001
         return 1, f"(执行失败: {e})"
 
+def run_doctor():
+    """返回 (自检的 JSON, 它写到标准错误的话)。拼在一起的话, 读报告的脚本解不开那段 JSON。"""
+    try:
+        p = subprocess.run(["python3", "/opt/pdg-bot/doctor.py", "--json"], capture_output=True, text=True, timeout=15)
+        return p.stdout.strip() or "(无输出)", p.stderr.strip()
+    except Exception as e:  # noqa: BLE001
+        return f"(执行失败: {e})", ""
+
 def section(title, body):
     return f"\n===== {title} =====\n{body.rstrip()}\n"
 
@@ -140,8 +148,9 @@ def main():
 
     parts = [f"PrivDNS Gateway 诊断报告 ({mode})\n生成: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}\n"
              f"主机: {'[REDACTED_HOST]' if rip and not full else run(['hostname'])}"]
-    doc = run(["python3", "/opt/pdg-bot/doctor.py", "--json"])
-    parts.append(section("自检 doctor --json", redact_doctor(doc) if rip and not full else doc))
+    for title, doc in zip(("自检 doctor --json", "自检另外打出的(标准错误)"), run_doctor()):
+        if doc:
+            parts.append(section(title, redact_doctor(doc) if rip and not full else doc))
     # 服务列表按平台一致: iOS 才列 pdg-probe81/pdg-mitm(Android 不含); 内核按当前后端。
     if checks is not None:
         _svcs = list(checks.expected_services())

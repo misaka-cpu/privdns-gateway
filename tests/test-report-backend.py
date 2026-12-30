@@ -43,6 +43,7 @@ def collect(core):
         cmds.append(list(cmd)); return 0, "(stub)"
 
     report.run, report.run_rc = _run, _run_rc
+    report.run_doctor = lambda: ("(stub)", "")
     report.checks = types.SimpleNamespace(
         _cert_path=lambda: "/x/fullchain.pem", _dot_domain=lambda: "dot.example",
         _server_ip=lambda: "203.0.113.1", _platform=lambda: "android",
