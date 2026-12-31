@@ -84,15 +84,15 @@ def cbs(kb):
 
 text, kb = bot.platform_page()
 check("plat_ios" in cbs(kb) and "plat_android" not in cbs(kb) and "Android" in text,
-      "Android(已确认): 只给「切到 iOS」")
+      "Android(已确认): 只给「切换到 iOS」")
 PLAT[0] = "ios"
 text, kb = bot.platform_page()
 check("plat_android" in cbs(kb) and "plat_ios" not in cbs(kb) and "iOS" in text,
-      "iOS(已确认): 只给「切到 Android」")
+      "iOS(已确认): 只给「切换到 Android」")
 PLAT[0], GUESSED[0] = "android", True
 text, kb = bot.platform_page()
 check("plat_ios" in cbs(kb) and "plat_android" in cbs(kb) and "推测" in text,
-      "推测的 Android: 两个都给(切到 iOS / 确认是 Android), 文案点明是推测")
+      "推测的 Android: 两个都给(切换到 iOS / 确认是 Android), 文案点明是推测")
 check(any("确认是 Android" in b["text"] for row in kb["inline_keyboard"] for b in row),
       "推测态下当前平台那一项写成「确认是 …」")
 check(not any(c.endswith("_ok") for c in cbs(kb)), "页面本身不出「确认切换」, 要先进二次确认")
@@ -128,12 +128,12 @@ check(EDITS and "手机平台" in EDITS[-1][0] and "plat_ios" in cbs(EDITS[-1][1
 bot._handle_cb_inner(1, 2, "plat_ios")
 check("plat_ios_ok" in cbs(EDITS[-1][1]) and "plat" in cbs(EDITS[-1][1]) and not RUNS,
       "plat_ios 只出确认页(确认 / 取消), 不动手")
-check("pdg platform ios" in EDITS[-1][0] and "快照" in EDITS[-1][0] and "还原" in EDITS[-1][0],
-      "确认页说清要跑的命令、先快照、失败还原")
+check("pdg platform ios" in EDITS[-1][0] and "自动备份" in EDITS[-1][0] and "恢复原平台" in EDITS[-1][0],
+      "确认页说清要运行的命令、先备份、失败时恢复")
 bot._handle_cb_inner(1, 2, "plat_ios_ok")
 check(RUNS and RUNS[-1] == ["systemd-run", "--collect", bot.PDG_CLI, "platform", "ios", "--notify"],
       "plat_ios_ok → systemd-run pdg platform ios --notify(实得 %s)" % (RUNS[-1] if RUNS else None))
-check("后台" in EDITS[-1][0] and "单独发一条消息" in EDITS[-1][0], "启动后告诉用户结果会单独发消息")
+check("后台" in EDITS[-1][0] and "另发消息通知结果" in EDITS[-1][0], "启动后告诉用户结果会另发消息")
 
 PLAT[0] = "ios"
 RUNS.clear()
@@ -149,10 +149,10 @@ print("══ 4. 点的那一刻再核一次: 已经是目标平台(且不是推
 RUNS.clear()
 PLAT[0], GUESSED[0] = "ios", False
 bot._handle_cb_inner(1, 2, "plat_ios_ok")
-check(not RUNS and "当前已是 iOS 平台" in EDITS[-1][0], "旧消息上的「切到 iOS」在已是 iOS 时点: 不跑, 说已经是")
+check(not RUNS and "当前已是 iOS 平台" in EDITS[-1][0], "旧消息上的「切换到 iOS」在已是 iOS 时点: 不跑, 说已经是")
 bot._handle_cb_inner(1, 2, "plat_ios")
 check(not RUNS and "当前已是 iOS 平台" in EDITS[-1][0] and "plat_ios_ok" not in cbs(EDITS[-1][1]),
-      "旧消息上的「切到 iOS」确认页入口: 也不再给确认按钮")
+      "旧消息上的「切换到 iOS」确认页入口: 也不再给确认按钮")
 PLAT[0] = "android"
 bot._handle_cb_inner(1, 2, "plat_android_ok")
 check(not RUNS and "当前已是 Android 平台" in EDITS[-1][0], "已是 Android 时点「确认切到 Android」: 不跑")
@@ -167,7 +167,7 @@ GUESSED[0] = False
 PLAT[0] = "android"
 RUN_RC[0] = 1
 bot._handle_cb_inner(1, 2, "plat_ios_ok")
-check(RUNS and "启动平台切换失败" in EDITS[-1][0] and "sudo pdg platform ios" in EDITS[-1][0],
+check(RUNS and "无法开始切换" in EDITS[-1][0] and "sudo pdg platform ios" in EDITS[-1][0],
       "systemd-run 起不来 → 说启动失败并给出终端命令")
 RUN_RC[0] = 0
 

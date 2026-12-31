@@ -213,7 +213,7 @@ def model_layer():
 
     # bot 自己的「测域名」是用户唯一能自查的入口: 它必须和内核给出同一个答案
     tag, why = bot._singbox_route("www.netflix.com")
-    eq("「测域名」www.netflix.com → hkt(命中用户规则)", (tag, why), ("hkt", "显式域名规则"))
+    eq("「测域名」www.netflix.com → hkt(命中用户规则)", (tag, why), ("hkt", "域名规则"))
     tag, _ = bot._singbox_route("disneyplus.com")
     eq("「测域名」disneyplus.com → jp(用户没点名, WDA 照常生效)", tag, "jp")
     assert bot._wda_on(state["model"]), "WDA 仍要是开着的"

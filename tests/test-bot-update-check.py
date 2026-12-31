@@ -494,7 +494,7 @@ started.wait(5)
 (ok if bot._upd_check_async(101, 11)[0] == bot.ACCEPT_BUSY else
  bad)("同会话在飞时重复点击被拒为 BUSY(不无限提交)")
 bot.handle_cb(101, 11, "upd_check")
-busy = [t for t in tg.texts("editMessageText") if "还在跑" in t]
+busy = [t for t in tg.texts("editMessageText") if "正在检查更新，结果" in t]
 (ok if busy else bad)("重复点击有明确反馈: %r" % (busy[0][:40] if busy else "<无>"))
 (ok if bot._upd_check_async(202, 22)[0] == bot.ACCEPT_OK else
  bad)("另一个会话不受影响, 可独立发起")
@@ -502,7 +502,7 @@ gate.set(); time.sleep(0.6)
 (ok if 101 not in bot._upd_inflight and 202 not in bot._upd_inflight else
  bad)("检查结束后占用释放(在飞表: %r)" % (dict(bot._upd_inflight),))
 res = [t for t in tg.texts("editMessageText") if "结果 A" in t]
-(ok if res else bad)("在飞期间重复点击后, 原消息仍收到真实结果(不停在「还在跑」)")
+(ok if res else bad)("在飞期间重复点击后, 原消息仍收到真实结果(不停在「正在检查」)")
 
 print()
 print("══ 5. 交错: 返回菜单 / 旧任务晚完成 / 新任务已开始 —— 旧结果不覆盖新页面 ══")
@@ -660,7 +660,7 @@ bot._git = _REAL_GIT
 if _esc_name:
     bad("预算耗尽 → 异常逃出 update_check(%s), 回调拿不到终态" % _esc_name)
 else:
-    (ok if (not _has and "❌" in _txt and "超时" in _txt) else
+    (ok if (not _has and "❌" in _txt and "仍未完成" in _txt) else
      bad)("预算耗尽 → 终态超时失败(实得 has=%s %r)" % (_has, _txt[:44]))
 (ok if _el < 10 else bad)("预算耗尽后很快返回(%.2fs), 没有把任务吊住" % _el)
 
@@ -714,8 +714,8 @@ bot.handle_cb(910, 91, "upd_check")     # 仍在"提交必失败"状态下走真
 time.sleep(0.5)
 bot._EXEC.submit = _real_submit
 _txts = tg.texts("editMessageText")
-(ok if any("未受理" in t for t in _txts) and not any("还在跑" in t for t in _txts) else
- bad)("提交失败的反馈说「未受理」, 不冒充「还在跑」(实得 %r)" % (_txts[:2],))
+(ok if any("暂时无法检查更新" in t for t in _txts) and not any("正在检查更新，结果" in t for t in _txts) else
+ bad)("提交失败的反馈说「暂时无法检查更新」, 不冒充「正在检查」(实得 %r)" % (_txts[:2],))
 
 tg = Tg(); with_tg(tg)
 bot.update_check = lambda budget=None: (True, "🔄 不该跑到这里")
@@ -730,7 +730,7 @@ _t0 = time.monotonic()
 while 920 in bot._upd_inflight and time.monotonic() - _t0 < 10:
     time.sleep(0.1)
 _txts = tg.texts("editMessageText")
-(ok if any("排队过久" in t for t in _txts) else
+(ok if any("等待时间过长" in t for t in _txts) else
  bad)("排队过期 → 终态说明未执行(实得 %r)" % (_txts[-1:],))
 (ok if not _calls else bad)("排队过期这一格确实提交过任务") if False else None
 (ok if 920 not in bot._upd_inflight else bad)("排队过期后占用释放")
@@ -855,11 +855,11 @@ _rel = threading.Event()
 bot.update_check = lambda budget=None: (_rel.wait(15), (True, "🔄 终态B"))[1]
 bot.handle_cb(1002, 102, "upd_check")
 _wait_gate(gt, "检查更新中") if "检查更新中" in gt.gates else time.sleep(0.3)
-gt.gates["还在跑"] = threading.Event()
+gt.gates["正在检查更新，结果"] = threading.Event()
 _th = threading.Thread(target=bot.handle_cb, args=(1002, 102, "upd_check")); _th.start()
-(ok if _wait_gate(gt, "还在跑") else bad)("13b 忙反馈已进入网络调用(窗口成立)")
+(ok if _wait_gate(gt, "正在检查更新，结果") else bad)("13b 忙反馈已进入网络调用(窗口成立)")
 _rel.set(); time.sleep(0.4)              # 终态在此期间产生
-gt.gates["还在跑"].set(); _th.join(10); _settle(1002); _quiesce(gt)
+gt.gates["正在检查更新，结果"].set(); _th.join(10); _settle(1002); _quiesce(gt)
 _s = gt.seq()
 (ok if _s and "终态B" in _s[-1] else
  bad)("13b 忙反馈先出发也不覆盖终态(实得 %r)" % (_s,))
@@ -876,27 +876,27 @@ time.sleep(0.4)
 gt.gates["终态D"].set(); _th.join(10); _settle(1004); _quiesce(gt)
 _s = gt.seq()
 (ok if _s and "终态D" in _s[-1] else bad)("13d 最后落地仍是终态(实得 %r)" % (_s,))
-(ok if not any("还在跑" in x for x in _s) else
+(ok if not any("正在检查更新，结果" in x for x in _s) else
  bad)("13d 终态已落地后, 忙反馈被阶段序拒掉、一个字都不写(实得 %r)" % (_s,))
 
-# 13e 连点三次 —— "还在跑"只能写一次(阶段序把重复的低阶段写入挡掉)
+# 13e 连点三次 —— "正在检查更新，结果"只能写一次(阶段序把重复的低阶段写入挡掉)
 _reset_state()
 gt = GateTg(); bot.post = gt.post
 _rel = threading.Event()
 bot.update_check = lambda budget=None: (_rel.wait(15), (True, "🔄 终态E"))[1]
 bot.handle_cb(1005, 105, "upd_check")
-gt.gates["还在跑"] = threading.Event()
+gt.gates["正在检查更新，结果"] = threading.Event()
 _ths = [threading.Thread(target=bot.handle_cb, args=(1005, 105, "upd_check")) for _ in range(3)]
 for _t in _ths:
     _t.start()
-(ok if _wait_gate(gt, "还在跑") else bad)("13e 至少一条忙反馈进入了网络调用")
+(ok if _wait_gate(gt, "正在检查更新，结果") else bad)("13e 至少一条忙反馈进入了网络调用")
 time.sleep(0.4)
-gt.gates["还在跑"].set()
+gt.gates["正在检查更新，结果"].set()
 for _t in _ths:
     _t.join(10)
 _rel.set(); _settle(1005); _quiesce(gt)
 _s = gt.seq()
-_n_busy = sum(1 for x in _s if "还在跑" in x)
+_n_busy = sum(1 for x in _s if "正在检查更新，结果" in x)
 (ok if _n_busy == 1 else
  bad)("13e 连点三次只写一条忙反馈(实得 %d 条; 序列 %r)" % (_n_busy, _s))
 (ok if _s and "终态E" in _s[-1] else bad)("13e 最后落地仍是终态(实得 %r)" % (_s,))
@@ -1047,7 +1047,7 @@ time.sleep(1.2)
 (ok if not _gitcalls else
  bad)("迟到启动的旧任务不再执行检查/Git(实得 %d 次)" % len(_gitcalls))
 _texts = tg.texts("editMessageText")
-(ok if any("排队过久" in t for t in _texts) else
+(ok if any("等待时间过长" in t for t in _texts) else
  bad)("排队过期有终态说明(实得 %r)" % (_texts[-2:],))
 bot.time.monotonic = _real_mono
 
@@ -1147,7 +1147,7 @@ _lk = threading.Lock()
 class _SlowTg(Tg):
     def post(self, method, params, deadline=None):
         t = params.get("text") or ""
-        if "还在跑" in t:
+        if "正在检查更新，结果" in t:
             with _lk:
                 _seen_note[0] += 1
             _gate.wait(10)
@@ -1457,7 +1457,7 @@ _t0 = time.monotonic()
 while not [c for c in _tg19d.calls if c[0] == "editMessageText"] and time.monotonic() - _t0 < 15:
     time.sleep(0.05)
 _w19d = [c[1].get("text", "")[:20] for c in _tg19d.calls if c[0] == "editMessageText"]
-(ok if _w19d and "排队过久" in _w19d[0] else
+(ok if _w19d and "等待时间过长" in _w19d[0] else
  bad)("19d 未被导航的过期任务仍有终态说明(实得 %s)" % _w19d)
 (ok if _drain() == (0, 0, 0, 0, 0) else
  bad)("19d 五张表零残留(实得 %s)" % (_drain(),))
@@ -2154,7 +2154,7 @@ def _reap_case(nav, label, expect_write):
     seq = [c[1].get("text", "")[:20] for c in _tg22.calls if c[0] == "editMessageText"]
     cur = bot._upd_sess.get((chat, mid))
     if expect_write:
-        (ok if seq and "排队过久" in seq[0] else
+        (ok if seq and "等待时间过长" in seq[0] else
          bad)("22 %s: 应得的过期提示照常给(写入序列 %s)" % (label, seq))
     else:
         (ok if not seq else

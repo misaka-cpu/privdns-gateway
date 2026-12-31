@@ -248,8 +248,8 @@ _busy_lock = threading.Lock()
 _cfg_lock = threading.Lock()                     # 进程内串行化"写 sing-box 配置"
 LOCKFILE = os.environ.get("PDG_LOCKFILE", "/run/privdns-gateway.lock")   # 与 pdg update/rollback 共用
 BUSY_MSG = "已有配置操作正在执行,请稍候再试。"   # apply_sb 拿不到锁(进程内或跨进程)时的安全返回
-NOLOCK_MSG = ("⛔ 锁文件不可用(/run 写不了?) —— 为避免并发写坏配置, 本次拒绝执行。\n"
-              "请在服务器上检查 /run 是否可写, 修好后重试。")
+NOLOCK_MSG = ("⛔ 无法锁定配置文件，本次未执行。\n"
+              "请在服务器上检查 /run 是否可写，然后重试。")
 # 上一次取锁失败的原因: "" = 忙, 非空 = 锁不可用。**按线程存**: 进程级全局会被并发覆盖 ——
 # A 线程刚记下"锁文件打不开"、还没来得及 busy_msg(), B 线程进 _cfg_guard() 就把它清空了,
 # 于是 A 把环境故障说成"已有配置操作正在执行", 真正的 /run 坏掉被掩盖。
@@ -446,7 +446,7 @@ def _nav(key):
             [{"text": "📡 手机链路测试", "callback_data": "linktest"}],
             [{"text": "🌐 DoT 自定义域名", "callback_data": "setdot"}],
             [{"text": "✈️ Telegram 出口", "callback_data": "tgexit"}]])),
-        "lan": ("🏠 <b>内网面板</b> — 手机零 App 打开家里的 Web 面板。选一项:", [
+        "lan": ("🏠 <b>内网面板</b> — 在手机浏览器中打开家中设备的管理页面", [
             [{"text": "🔗 打开面板", "callback_data": "lan_open"}],
             [{"text": "📋 面板列表", "callback_data": "lan_list"},
              {"text": "🩺 状态", "callback_data": "lan_status"}],
@@ -750,9 +750,9 @@ def _platform_unconfirmed():
     推测态下不能断言"本机为 Android" —— 没人确认过。v1.4.2 的 iPhone 用户升级后落到这里,
     看到一句干巴巴的"仅 iOS 可用(本机为 Android)"会以为描述文件功能没了, 而其实只差一条确认命令。"""
     if _platform() != "ios" and os.path.exists("/etc/privdns-gateway/platform.guessed"):
-        return ("\n⚠️ 这个 android 是**推测**的(老装升级时无确凿证据), 尚未确认。"
-                "\n若本网关服务的是 iPhone, 在「🛠 运维 → 📱 手机平台」里确认 iOS, "
-                "或在服务器执行 sudo pdg platform ios, 即可恢复 iOS 功能。")
+        return ("\n⚠️ 当前平台 Android 由升级程序推测，尚未确认。"
+                "\n如果使用的是 iPhone，请在「🛠 运维 → 📱 手机平台」中确认为 iOS，"
+                "或在服务器上运行 sudo pdg platform ios。")
     return ""
 
 def _ios_only(chat, mid=None):
@@ -1240,7 +1240,7 @@ def set_mosdns_upstream(which, addrs):
         return False, "第一个词只能是 remote(国际) 或 local(国内)"
     addrs = [a.strip() for a in addrs if a.strip()]
     if not addrs:
-        return False, "至少给一个 DNS 地址 (udp://1.2.3.4:53 / tcp://.. / https://x/dns-query / tls://..)"
+        return False, "请至少填写一个 DNS 地址 (udp://1.2.3.4:53 / tcp://.. / https://x/dns-query / tls://..)"
     tag = which + "_upstream"
     # 走统一事务: 候选先过 mosdns 强校验(netns/高端口真起一次), 通过才原子落盘 + 重启观察。
     # 旧实现是"直接覆盖现网 → 重启 → 看 is-active", 坏配置要等 mosdns 起不来才发现。
@@ -1474,7 +1474,7 @@ def _unlock_precheck(domains):
         return True, ""
     try:
         if "unlock_upstream" not in open(MOSDNS_CONF).read():
-            return False, "mosdns 尚无解锁支(unlock_upstream)，请先在服务器上执行 sudo pdg update，完成后再切换。"
+            return False, "当前配置尚不支持解锁切换，请先在服务器上运行 sudo pdg update，完成后重试。"
     except OSError as e:
         return False, "读 mosdns 配置失败: %s" % type(e).__name__
     return True, ""
@@ -1494,18 +1494,18 @@ def _wda_precedence_note():
     lines = []
     wda = scan.get("wda") or {}
     if wda.get("taken"):
-        lines.append("• 其中 %d 个域名按你自己的规则走: %s —— 想让它们走 WDA 就把这几条规则删掉。"
+        lines.append("• 其中 %d 个域名已有单独规则，按该规则选择出口: %s。如需使用 WDA，请删除这些规则。"
                      % (len(wda["taken"]),
                         "、".join("<code>%s</code>→%s" % (d, t) for d, t in wda["taken"][:5])
                         + ("…" if len(wda["taken"]) > 5 else "")))
     if wda.get("direct_list"):
-        lines.append("• 另有 %d 个在直连表里(DNS 直接返真实地址, 流量不进网关), WDA 对它们不生效: %s"
+        lines.append("• 另有 %d 个域名已设为直连，不经过网关，WDA 不生效: %s"
                      % (len(wda["direct_list"]),
                         "、".join("<code>%s</code>" % d for d in wda["direct_list"][:5])
                         + ("…" if len(wda["direct_list"]) > 5 else "")))
     if scan.get("auto"):
-        lines.append("• ⚠️ 有 %d 条用户指定的域名规则被系统自动规则抢先匹配, 当前无法生效: %s —— 跑 "
-                     "<code>sudo pdg doctor</code> 看「分流优先级」。"
+        lines.append("• ⚠️ %d 条自定义域名规则未生效，已被系统自动规则优先匹配: %s。"
+                     "详情请运行 <code>sudo pdg doctor</code>，查看「分流优先级」。"
                      % (len(scan["auto"]),
                         "、".join("<code>%s</code>" % d for d, _w, _g, _b in scan["auto"][:5])
                         + ("…" if len(scan["auto"]) > 5 else "")))
@@ -1517,10 +1517,10 @@ def set_wda_mode(on):
     以前三处分三步写, 任何一步失败都可能留下"内核撤了规则、mosdns 还在走解锁 DNS"的半套状态。"""
     if on and not _wda_authorized():             # 没授权就开 = 拿不到中继, 反而更糟 → 先拦住
         ip = _server_ip()
-        return False, ("⚠️ 未在解锁 DNS(%s)上检测到本机的中继，<b>请先不要开启 WDA</b>(否则解锁服务无法获得中继，流媒体可能不可用)。\n"
-                       "常见原因: 未订阅解锁服务 / 未在服务商<b>后台把本机公网 IP <code>%s</code> 加白授权</b> / DNS 不通。\n"
-                       "→ 去服务商后台授权本机 IP <code>%s</code>, 再点 🔓。(未改动, 仍走落地出口)"
-                       % (UNLOCK_DNS, ip, ip))
+        return False, ("⚠️ 解锁 DNS（%s）未对本机生效，暂时无法开启 WDA。\n"
+                       "可能的原因: 未订阅解锁服务；未在服务商后台授权本机公网 IP；DNS 无法连接。\n"
+                       "请在服务商后台授权 IP <code>%s</code>，再点击 🔓。当前设置未改动，仍使用落地出口。"
+                       % (UNLOCK_DNS, ip))
     domains = WDA_DOMAINS if on else []
     okp, errp = _unlock_precheck(domains)
     if not okp:
@@ -1555,10 +1555,10 @@ def set_wda_mode(on):
     if on:
         # 点名规则优先于 WDA 这批自动规则(见 _wda_insert_idx), 所以要在这里把"哪几个域名其实
         # 不走 WDA"说清楚 —— 否则用户看到"55 个域名走 WDA"就以为 netflix 也在里面。
-        return True, ("✅ 已切到【🔓 WDA 解锁】: %d 个域名走 WDA(jp 直出 + 22.22.22.22 中继)。\n"
-                      "其余流量照常分流。如有服务在 WDA 下不可用，切回【落地出口】即可。"
+        return True, ("✅ 已切换为 🔓 WDA 解锁，共 %d 个域名。\n"
+                      "其余流量不受影响。如有服务无法使用，可切换回落地出口。"
                       % len(WDA_DOMAINS)) + _wda_precedence_note()
-    return True, "✅ 已切到【🛬 落地出口】: 解锁域名回落各自出口(hk/tw), mosdns 解锁清单已清空。"
+    return True, "✅ 已切换为 🛬 落地出口，解锁服务恢复使用各自的出口。"
 
 
 # ── 持久化开关 (profile.env: PDG_LOWMEM / PDG_TFO …) ──
@@ -1642,9 +1642,8 @@ def set_tfo(on):
                        model_mod=lambda c: None, files=files, tfo_intent=on)
     if not ok:
         return False, msg
-    return True, (f"✅ TFO 已{'开启' if on else '关闭'}(出口+入口, 内核值 "
-                  f"net.ipv4.tcp_fastopen={TFO_ON if on else TFO_OFF})\n"
-                  "新增出口会自动继承此设置。降到落地的握手延迟; 需落地端也支持, 否则自动回落普通握手。")
+    return True, (f"✅ TCP Fast Open 已{'开启' if on else '关闭'}，入口和出口均生效，新增的出口会自动应用。"
+                  + ("\n落地服务器不支持时，按普通方式连接。" if on else ""))
 
 
 # ── 临时观测/控制面板 (zashboard, 由 sing-box external_ui 托管) ──────────────
@@ -2128,8 +2127,7 @@ def add_ruleset(url, target, label="", behavior=""):
     # .srs 是 sing-box 的二进制规则集, mihomo 消费不了 —— 收下它只会在渲染时被丢弃, 而用户
     # 以为分流已生效。入口就拒, 并指出可用的替代格式(不再"接受成功, 背地丢弃")。
     if low.endswith(".srs"):
-        return False, (".srs 是 sing-box 二进制规则集, mihomo 无法读取(收下也不会进运行配置)。\n"
-                       "请改用 .list / .txt 文本规则、.yaml provider, 或 mihomo 原生 .mrs。")
+        return False, "不支持 .srs 规则集。请改用 .list、.txt、.yaml 或 .mrs。"
     name = _ruleset_name(url)
     # 下载与解析全在**候选**阶段: 提交之前一个字节都不写进 RS_DIR。旧实现先落盘再 apply_sb,
     # 失败还要自己回退文件与元数据 —— 中间任何异常都会留下半截。
@@ -2141,17 +2139,16 @@ def add_ruleset(url, target, label="", behavior=""):
             path = os.path.join(RS_DIR, name + ".mrs"); fmt = "mrs"
             data = _fetch_bytes(url)
             if not data:
-                raise ValueError("下载到空的 .mrs(源站异常?)")
+                raise ValueError("下载的 .mrs 文件为空，请检查链接后重试")
             sniffed = mrs_behavior(data)
             warn = ""
             if sniffed and behavior and behavior != sniffed:
-                warn = f"\n(你填的类型是 {behavior}, 但文件里写着 {sniffed} —— 已按文件为准)"
+                warn = f"\n（填写的类型 {behavior} 与文件实际类型 {sniffed} 不符，已按文件处理）"
             if sniffed:
                 behavior = sniffed
             elif behavior not in MRS_BEHAVIORS:
-                return False, (".mrs 需要指定规则类型(behavior): 这份文件的二进制头无法识别类型"
-                               "(不是 MRS 或版本未知)。\n"
-                               "请在规则集后面补上类型: " + " / ".join(MRS_BEHAVIORS) + "\n"
+                return False, ("无法识别这个 .mrs 文件的规则类型。\n"
+                               "请在末尾补充类型: " + " / ".join(MRS_BEHAVIORS) + "\n"
                                "例: <code>https://.../geo.mrs hk 名称 domain</code>"
                                + _mrs_unreadable_hint())
             count = None
@@ -2170,8 +2167,7 @@ def add_ruleset(url, target, label="", behavior=""):
                     data = json.dumps({"version": 1, "rules": []}, ensure_ascii=False).encode()
             finally:
                 shutil.rmtree(_tmpd, ignore_errors=True)
-            warn = ("\n⚠️ 纯 IP 规则集: 本网关按域名(SNI)分流, IP 规则基本不会命中 "
-                    "(Telegram App 等也走不了)。" if ip_only else "")
+            warn = ("\n⚠️ 这个规则集只有 IP 规则。网关按域名分流，这类规则基本不会生效。" if ip_only else "")
     except Exception as e:  # noqa: BLE001
         return False, f"下载/解析失败: {e}"
 
@@ -2272,7 +2268,7 @@ def set_app_exit(key, target):
     if target and target not in exit_tags(c):
         return False, f"出口 {target} 不存在，请重新打开列表"
     if (target or None) == cur:
-        return True, f"{label} 已经是{('走 ' + cur) if cur else '跟随默认'}, 未改动"
+        return True, f"{label} 当前已{('使用 ' + cur) if cur else '跟随默认'}，无需更改"
     meta = _rs_meta()
     if not target:
         ok, msg = del_ruleset(name)
@@ -2291,7 +2287,7 @@ def set_app_exit(key, target):
     real, why = _singbox_route(host)
     out = f"{label} → <b>{target}</b>" if target else f"{label} 已恢复跟随默认，当前出口 <b>{real}</b>"
     if target and real != target:                    # 选了却没生效, 当场说清楚被谁挡住
-        out += (f"\n⚠️ 但 <code>{host}</code> 先命中了「{_esc(why)}」, 实际出口为 <b>{real}</b>。"
+        out += (f"\n⚠️ <code>{host}</code> 已被「{_esc(why)}」优先匹配，实际出口为 <b>{real}</b>。"
                 "如需生效，请先删除或修改该规则。")
     return True, out + "\n已打开的 App 需重新启动后才会切换。"
 
@@ -2433,7 +2429,7 @@ def refresh_rulesets():
             if leaf.endswith(".srs"):
                 # sing-box 二进制规则集: mihomo 读不了, 早已在入口被拒。老机器上残留的这种
                 # 条目不刷新也不删 —— doctor 会点名让用户换掉。
-                failed.append("%s(.srs 无法进入 mihomo 运行配置, 未刷新)" % (info.get("label") or name))
+                failed.append("%s（不支持 .srs，未更新）" % (info.get("label") or name))
                 continue
             try:
                 if info["format"] in ("binary", "mrs"):
@@ -2471,7 +2467,7 @@ def refresh_rulesets():
         ok, msg = tx_apply("rulesets_refresh", model_mod=lambda c: None, files=files,
                            services=("mihomo",), warnings=warns)
         if not ok:
-            return 0, failed + ["整批未更新(全部保留上一份有效文件): " + msg]
+            return 0, failed + ["本次全部未更新，继续使用上一份有效文件: " + msg]
         return n, failed
     finally:
         shutil.rmtree(tmpd, ignore_errors=True)
@@ -2492,7 +2488,7 @@ def _test_exits_tcp(c):
             lines.append(f"✅ <b>{o['tag']}</b>  {ms}ms  ({o['type']} {host}:{port})")
         except Exception:  # noqa: BLE001
             lines.append(f"❌ <b>{o['tag']}</b>  不通  ({host}:{port})")
-    return "出口连通/延迟 (JP→落地 TCP 握手):\n" + "\n".join(lines)
+    return "各出口延迟（本机连接落地服务器）:\n" + "\n".join(lines)
 
 def test_exits():
     c = load()
@@ -2514,7 +2510,7 @@ def test_exits():
             lines.append(f"❌ <b>{t}</b>  超时/不通")
         except Exception:  # noqa: BLE001
             lines.append(f"❌ <b>{t}</b>  不通")
-    return "出口端到端延迟 (经各出口→generate_204):\n" + "\n".join(lines)
+    return "各出口延迟（经该出口访问测试网站）:\n" + "\n".join(lines)
 
 # ── 流量统计 (clash_api) ──
 def _fmt_bytes(n):
@@ -2830,7 +2826,7 @@ def doctor_text():
     nw = sum(1 for l, _, _ in results if l == "warn")
     head = "🔴 有问题" if nf else ("🟡 有警告" if nw else "🟢 全部正常")
     lines = [f"{icon.get(l, '⚪️')} <b>{lb}</b>: {d}" for l, lb, d in results]
-    tip = "\n\n出问题时排查见 docs/TROUBLESHOOTING-PLAYBOOK.md" if (nf or nw) else ""
+    tip = "\n\n排查方法见 docs/TROUBLESHOOTING-PLAYBOOK.md" if (nf or nw) else ""
     return (f"🩺 <b>自检</b> — {head}  ({nf} 失败 / {nw} 警告 / 共 {len(results)})\n\n"
             + "\n".join(lines) + tip)
 
@@ -2952,8 +2948,8 @@ def _upd_render(cur, tgt, lines, slug):
                  ' · <a href="https://github.com/%s/compare/%s...%s">完整提交比较</a>\n'
                  % (slug, urllib.parse.quote(tgt, safe=""), _esc(tgt),
                     slug, urllib.parse.quote(cur, safe=""), urllib.parse.quote(tgt, safe="")))
-    tail = ("确认后后台执行 pdg update → 更新到 %s(约 30-60 秒, bot 自动重启回来)。\n"
-            "更新会同时安装该 PrivDNS Gateway 发布版指定并校验过的内核版本。" % _esc(tgt))
+    tail = ("确认后将在后台更新到 %s，约需 30–60 秒，期间 Bot 会自动重启。\n"
+            "更新时会一并安装该版本指定的内核。" % _esc(tgt))
 
     def assemble(shown, omitted):
         body = ""
@@ -2995,7 +2991,7 @@ def update_check(budget=None):
         if not ok:
             # err 来自 git stderr, 可能含远端 URL → 只说哪一步坏了, 不带正文
             print("upd check fetch failed", (err or "")[:0], flush=True)
-            return False, "❌ 检查更新失败: 拉取发布 tag 未成功(网络或仓库状态)，请稍后重试。"
+            return False, "❌ 检查更新失败: 无法获取版本列表，请稍后重试。"
 
         r = g("describe", "--tags", "--always")
         cur = r.stdout.strip()
@@ -3020,7 +3016,7 @@ def update_check(budget=None):
         r = g("rev-parse", tgt + "^{commit}")
         tcommit = r.stdout.strip()
         if r.returncode != 0 or not tcommit:
-            return False, ("❌ 检查更新失败: 解析不出 %s 指向的提交(git rev-parse 返回 %d)。"
+            return False, ("❌ 检查更新失败: 无法读取 %s 对应的提交(git rev-parse 返回 %d)。"
                            % (_esc(tgt), r.returncode))
         if head == tcommit:
             return False, "🟢 已是最新发布 <b>%s</b>。" % _esc(tgt)
@@ -3035,24 +3031,24 @@ def update_check(budget=None):
             return False, ("🟢 已是最新(当前 <code>%s</code> 不落后于最新发布 %s)。"
                            % (_esc(cur), _esc(tgt)))
         else:
-            return False, ("❌ 检查更新失败: merge-base 判断失败(返回 %d), 本次无结论。"
+            return False, ("❌ 检查更新失败: 无法比较版本(git merge-base 返回 %d)，请稍后重试。"
                            % mb.returncode)
 
         r = g("log", "--oneline", "HEAD.." + tgt, cap=60)
         if r.returncode != 0:
-            return False, "❌ 检查更新失败: 取不到提交列表(git log 返回 %d)。" % r.returncode
+            return False, "❌ 检查更新失败: 无法读取提交列表(git log 返回 %d)。" % r.returncode
         lines = [x for x in r.stdout.splitlines() if x.strip()]
         if not lines:
             # 前面已判定 HEAD 落后于 tgt, 这里却一条提交都没有 —— 自相矛盾, 不猜
-            return False, "❌ 检查更新失败: 版本关系与提交列表对不上, 本次无结论。"
+            return False, "❌ 检查更新失败: 版本信息不一致，请稍后重试。"
         return True, _upd_render(cur, tgt, lines, _upd_repo_slug(deadline))
     except _UpdCheckTimeout:
-        return False, ("❌ 检查更新超时(超过 %d 秒仍未完成), 本次无结论。稍后重试。"
+        return False, ("❌ 检查更新超过 %d 秒仍未完成，请稍后重试。"
                        % int(UPD_CHECK_BUDGET if budget is None else budget))
     except subprocess.TimeoutExpired:
-        return False, "❌ 检查更新失败: git 操作超时, 本次无结论。稍后重试。"
+        return False, "❌ 检查更新失败: 操作超时，请稍后重试。"
     except Exception as e:  # noqa: BLE001   # 不带异常正文(可能含远端 URL/凭据)
-        return False, "❌ 检查更新失败(%s), 本次无结论。稍后重试。" % type(e).__name__
+        return False, "❌ 检查更新失败(%s)，请稍后重试。" % type(e).__name__
 
 # ── 检查更新: 受理 → 排队 → 执行 → 投递, 全程有界、写入有序、归属可作废 ────────
 # 六条来之不易的性质(每条都有确定性复现与撤销负控):
@@ -3308,7 +3304,7 @@ def _upd_reap():
                     ntok = _upd_sess[(c, m)]["token"]
             print("upd check expired in queue revoked=%s mine=%s" % (revoked, mine), flush=True)
             if ntok is not None:
-                _upd_notify(c, m, "❌ 检查更新排队过久, 本次未执行(未发起任何 git)。稍后重试。",
+                _upd_notify(c, m, "❌ 等待时间过长，本次未检查更新，请稍后重试。",
                             ntok, now + UPD_NOTICE_BUDGET, njob)
 
 
@@ -3352,14 +3348,14 @@ def _upd_check_async(chat, mid):
             left = dl - time.monotonic()
             if left < UPD_MIN_RUN_BUDGET:
                 _upd_emit(chat, mid, tok, "final",
-                          "❌ 检查更新排队过久, 本次未执行(未发起任何 git)。稍后重试。", BACK)
+                          "❌ 等待时间过长，本次未检查更新，请稍后重试。", BACK)
                 return
             _upd_emit(chat, mid, tok, "progress",
                       "🔄 检查更新中…(结果会更新到这条消息)", BACK)
             try:
                 has, txt = update_check(budget=max(0.0, dl - time.monotonic() - UPD_DELIVER_BUDGET))
             except BaseException as e:      # noqa: BLE001
-                has, txt = False, ("❌ 检查更新失败(%s), 本次无结论。稍后重试。"
+                has, txt = False, ("❌ 检查更新失败(%s)，请稍后重试。"
                                    % type(e).__name__)
             delivered, why = _upd_emit(chat, mid, tok, "final", txt,
                                        UPD_CONFIRM_KB if has else BACK)
@@ -3441,15 +3437,15 @@ def kernel_page():
         lines.append("⚠️ " + _esc(kv["state_error"]))
     lines.append("")
     if mode == "upstream":
-        lines.append("跟上游: 不等项目发版, 直接换上游稳定版; 更换前先测试手机代理连接，未通过则不更换; "
-                     "换核前后自动体检, 结果变差则换回旧内核。"
-                     "新内核未经过项目的端到端测试，信任锚只有上游提供的摘要。")
+        lines.append("跟上游: 直接使用 mihomo 官方最新稳定版，不等待本项目发布。\n"
+                     "更换前会测试手机代理连接，未通过则不更换；更换后会自动自检，结果变差则恢复原内核。\n"
+                     "新内核未经本项目完整测试，仅核对官方提供的文件摘要。")
     else:
-        lines.append("跟发布: 内核随项目发版走, 由「🔄 更新」收敛到发布钉值(默认, 最稳)。")
+        lines.append("跟发布: 内核随本项目版本更新，由「🔄 更新」安装指定版本（默认，最稳定）。")
     rows = []
     if mode == "upstream":
         if kv.get("verdict") == "upgrade":
-            rows.append([{"text": "⬆️ 换到 %s" % kv.get("latest", "上游最新"), "callback_data": "krn_up"}])
+            rows.append([{"text": "⬆️ 更换到 %s" % kv.get("latest", "上游最新"), "callback_data": "krn_up"}])
         if kv.get("auto") == "on":
             rows.append([{"text": "⏰ 自动更换: 已开启(点击关闭)", "callback_data": "krn_auto_off"}])
         else:
@@ -3495,18 +3491,17 @@ PLAT_BACK = {"inline_keyboard": [[{"text": "⬅️ 返回手机平台", "callbac
 def platform_page():
     cur, guessed = _platform(), _platform_guessed()
     lines = ["📱 <b>手机平台</b>",
-             "当前: <b>%s</b>%s" % (PLAT_NAME.get(cur, cur), "(⚠️ 推测值, 尚未确认)" if guessed else ""),
+             "当前: <b>%s</b>%s" % (PLAT_NAME.get(cur, cur), "（⚠️ 由升级程序推测，尚未确认）" if guessed else ""),
              "",
-             "平台决定网关为哪种手机准备组件: iOS 用描述文件接入 DoT; Android 用私密 DNS, "
-             "防火墙另外放行 GMS 推送端口 5228–5230。",
-             "切换先做快照, 中途任一步失败都整体还原到原平台; 切换时代理会断几秒到几十秒。"]
+             "iOS 通过描述文件接入；Android 通过私密 DNS 接入，并额外放行 GMS 推送端口 5228–5230。",
+             "切换前会自动备份，失败时恢复原平台。切换期间代理会中断几秒到几十秒。"]
     if guessed:
-        lines.append("这个平台是升级时推测的: 点下面对应的那一项确认一次(确认也是跑一遍 pdg platform)。")
+        lines.append("请点击下方对应的平台进行确认。")
     rows = []
     if cur != "ios" or guessed:
-        rows.append([{"text": "✅ 确认是 iOS" if cur == "ios" else "🔁 切到 iOS", "callback_data": "plat_ios"}])
+        rows.append([{"text": "✅ 确认是 iOS" if cur == "ios" else "🔁 切换到 iOS", "callback_data": "plat_ios"}])
     if cur != "android" or guessed:
-        rows.append([{"text": "✅ 确认是 Android" if cur == "android" else "🔁 切到 Android",
+        rows.append([{"text": "✅ 确认是 Android" if cur == "android" else "🔁 切换到 Android",
                       "callback_data": "plat_android"}])
     rows.append([{"text": "⬅️ 返回运维", "callback_data": "nav:ops"}])
     return "\n".join(lines), {"inline_keyboard": rows}
@@ -3520,14 +3515,14 @@ def _platform_stale(target):
 def _platform_confirm(target):
     name = PLAT_NAME[target]
     if target == "ios":
-        what = ("装上 iOS 组件(描述文件模板等), 去掉 GMS 5228–5230 的放行。"
-                "切完到「📱 客户端接入 → 📱 iOS 描述文件」生成描述文件装到 iPhone 上。")
+        what = ("将安装 iOS 组件，并取消放行 GMS 端口 5228–5230。\n"
+                "切换后，请在「📱 客户端 → 📱 iOS 描述文件」中生成描述文件，并安装到 iPhone。")
     else:
-        what = ("清掉 iOS 组件(描述文件模板等; iOS 描述文件功能随之停用), 加回 GMS 5228–5230 的放行。"
-                "切完在 Android 手机上把「私密 DNS」设成「📱 客户端接入」里给的主机名。")
-    text = ("🔁 <b>切到 %s</b>\n\n会在后台跑 <code>sudo pdg platform %s</code>: 先快照, 再%s\n\n"
-            "中途任一步失败都整体还原到原平台。切换时代理会断几秒到几十秒, bot 也可能短暂无响应; "
-            "结果会单独发一条消息。" % (name, target, what))
+        what = ("将移除 iOS 组件，iOS 描述文件功能随之停用，并放行 GMS 端口 5228–5230。\n"
+                "切换后，请在 Android 手机上将「私密 DNS」设为「📱 客户端」中显示的主机名。")
+    text = ("🔁 <b>切换到 %s</b>\n\n将在后台运行 <code>sudo pdg platform %s</code>。\n%s\n\n"
+            "切换前会自动备份，失败时恢复原平台。期间代理会中断几秒到几十秒，Bot 也可能短暂无响应。"
+            "完成后会另发消息通知结果。" % (name, target, what))
     ok_cb = "plat_ios_ok" if target == "ios" else "plat_android_ok"
     return text, {"inline_keyboard": [[{"text": "✅ 确认切换", "callback_data": ok_cb}],
                                       [{"text": "⬅️ 取消", "callback_data": "plat"}]]}
@@ -3695,11 +3690,10 @@ def _undrivable_note(undrivable):
     的: 文件坏了、behavior 认不出、或者机器上没有 mihomo 二进制。"""
     if not undrivable:
         return ""
-    return ("\n⚠️ 以下规则集无法读取域名(文件损坏 / 类型无法识别 / 缺 mihomo 二进制), "
-            "<b>未能生成劫持表</b>: " + "、".join(str(x) for x in undrivable[:4])
+    return ("\n⚠️ 以下规则集无法读取域名，可能是文件损坏或类型无法识别: " + "、".join(str(x) for x in undrivable[:4])
             + ("…" if len(undrivable) > 4 else "")
-            + "\ngfw 模式下它们的规则不会命中(all 模式不受影响)。跑 <code>sudo pdg doctor</code> "
-              "看「规则集生效状态」那一项。")
+            + "\n在 gfw 模式下，这些规则集不会生效，all 模式不受影响。"
+              "详情请运行 <code>sudo pdg doctor</code>，查看「规则集生效状态」。")
 
 
 # ── 单条规则增删 ──
@@ -3874,7 +3868,7 @@ def reassign_rule(idx, target):
         return False, f"出口 {target} 不存在"
     old = rules[idx]["outbound"]
     if old == target:
-        return True, f"已经是 {target}, 未改动"
+        return True, f"当前出口已是 {target}，无需更改"
     def mod(cc):
         cc["route"]["rules"][idx]["outbound"] = target
         cc["route"]["rules"] = _merge_domain_rules(cc["route"]["rules"])
@@ -3885,7 +3879,7 @@ def reorder_exits(order):
     c = load(); allt = [o["tag"] for o in c["outbounds"]]
     order = [t for t in order if t]
     if set(order) != set(allt):
-        return False, f"必须且只能列全部出口(空格分隔): {', '.join(allt)}"
+        return False, f"请列出全部出口，不能遗漏或重复，用空格分隔: {', '.join(allt)}"
     def mod(cc):
         cc["outbounds"].sort(key=lambda o: order.index(o["tag"]))
     ok, msg = apply_sb(mod)
@@ -3896,16 +3890,16 @@ def rename_exit(old, new):
     故障组成员、route.final、规则集元数据的 outbound 记录。direct(模板锚点, WDA 依赖其 tag)不可改。"""
     c = load()
     if old not in deletable_tags(c):
-        return False, f"出口 {old} 不存在或不可改名(direct 出口是模板锚点)"
+        return False, f"出口 {old} 不存在，或为内置出口，无法重命名"
     new = _tag(new.strip(), "", "")
     if not re.search(r"[A-Za-z0-9]", new):
-        return False, "新名字无效: 用字母/数字/_/./-(不支持中文), 40 字内"
+        return False, "名称无效，只能使用字母、数字、_、.、-，最多 40 个字符"
     if new == old:
-        return False, "新旧名字相同, 未改动"
+        return False, "新名称与原名称相同，无需修改"
     if new in ("direct", "直连", "block", "dns-out"):
         return False, f"{new} 是保留字，请更换名称"
     if new in [o["tag"] for o in c["outbounds"]]:
-        return False, f"名字 {new} 已被占用"
+        return False, f"名称 {new} 已被使用"
     def mod(cc):
         for o in cc["outbounds"]:
             if o.get("tag") == old:
@@ -3928,7 +3922,7 @@ def rename_exit(old, new):
     ok, msg = tx_apply("exit_rename", model_mod=mod, files=files)
     if not ok:
         return False, msg
-    return True, f"✅ 出口 <b>{old}</b> 已改名 <b>{new}</b>, 分流规则/故障组/默认出口里的引用已同步。"
+    return True, f"✅ 出口 <b>{old}</b> 已重命名为 <b>{new}</b>，相关规则、故障组和默认出口已同步更新。"
 
 def _cut_exit(c, tag):
     """在 model 上去掉一个出口, 连同因此变空的故障组。返回 (默认出口, 去掉的那些名字)。
@@ -4056,7 +4050,7 @@ def _match_ruleset(name, d, sufs):
             return True
     return False
 
-FINAL_WHY = "默认(其余国际)"          # _singbox_route: 没有规则命中, 走默认出口
+FINAL_WHY = "默认出口"                  # _singbox_route: 没有规则命中, 走默认出口
 
 
 def _singbox_route(d):
@@ -4066,7 +4060,7 @@ def _singbox_route(d):
         if "outbound" not in r:
             continue
         if d in r.get("domain", []) or any(d == s or d.endswith("." + s) for s in r.get("domain_suffix", [])):
-            return r["outbound"], "显式域名规则"
+            return r["outbound"], "域名规则"
         if any(k in d for k in r.get("domain_keyword", [])):
             return r["outbound"], "关键词规则"
         for one in _rs_names(r):
@@ -4092,7 +4086,7 @@ def test_domain(domain):
     tag, why = _singbox_route(d)
     res = head + f"→ 📤 出口 <b>{tag}</b>(命中: {why})"
     if not real:
-        res += "\n<i>(没探到 DNS 结果, 直连/代理未实测; 以上为本地规则模拟)</i>"
+        res += "\n<i>（未获取到 DNS 结果，以上仅按本机规则推算）</i>"
     return res
 
 # ── 自定义 DoT 域名 (certbot standalone 签证书 → 换 mosdns DoT 证书) ──
@@ -4129,12 +4123,12 @@ def set_dot_domain(domain):
         with open(f"{live}/privkey.pem", "rb") as f:
             key = f.read()
     except OSError as e:
-        return False, "证书已签发但读取失败(%s), 生产仍在用原来的证书。" % type(e).__name__
+        return False, "证书已签发，但无法读取(%s)，继续使用原证书。" % type(e).__name__
     ok, msg = tx_apply("dot_cert_deploy", files={
         "cert_fullchain": chain, "cert_privkey": key,
         "dot_marker": (domain + "\n").encode("utf-8")})
     if not ok:
-        return False, ("证书已签发, 但部署到生产失败 —— **仍在使用原来的证书**, DoT 未受影响。\n"
+        return False, ("证书已签发，但未能启用，继续使用原证书，手机连接不受影响。\n"
                        + msg)
     global _DOT_HOST
     _DOT_HOST = None  # 让 _dot_host() 重新读新证书 CN
@@ -4181,7 +4175,7 @@ def _ios_profile(ssids=(), ids=None):
 # ── iOS 描述文件: 受管生命周期 ──
 # 服务器**不知道**手机上此刻装的是什么 —— 本项目不是 MDM。所以下面所有文案只讲"我们生成/
 # 发送了什么", 绝不出现"已安装""设备已是最新版""更新已在手机生效""已替换手机上的旧文件"。
-IOS_UNKNOWN = "ℹ️ 服务器无法确认 iPhone 上此刻装的是哪一版, 以上只反映本机的生成/发送记录。"
+IOS_UNKNOWN = "ℹ️ 服务器无法得知 iPhone 上实际安装的版本，以上仅为本机的生成和发送记录。"
 
 
 def _ios_ca():
@@ -4220,8 +4214,7 @@ def _ios_status_text():
     meta = iosstate.load()
     if not meta or not meta.get("current"):
         return ("📱 <b>iOS 描述文件</b>\n\n"
-                "本网关还没有生成过受管描述文件。生成之后, 后续每次更新都是<b>同一份</b>"
-                "描述文件的新版本 —— iPhone 上不会出现多份。\n\n" + IOS_UNKNOWN)
+                "尚未生成描述文件。以后每次更新都会替换 iPhone 上原有的描述文件，不会出现多份。\n\n" + IOS_UNKNOWN)
     cur = meta["current"]
     ssids = cur["inputs"].get("ssids") or []
     try:
@@ -4235,14 +4228,14 @@ def _ios_status_text():
     if ssids:
         lines.append("强制直连 Wi-Fi: %s" % ", ".join(ssids))
     if meta.get("retired_revision") is not None:
-        # 这台机器在 WLOC 退役迁移里丢弃过版本。措辞与 iosstate.status_lines 同源。
-        lines.append("⚠️ 第 %d 版及更早的描述文件里带着已退役的根证书(WLOC 已退役), 已不再保留。"
+        # 这台机器在 WLOC 退役迁移里丢弃过版本。意思与 iosstate.status_lines 那句相同。
+        lines.append("⚠️ 第 %d 版及更早的描述文件包含已停用的根证书，已不再保留。"
                      "请到 iPhone「设置 → 通用 → 关于本机 → 证书信任设置」取消对 "
                      "PrivDNS Gateway MITM CA 的信任。" % meta["retired_revision"])
     lines += ["", "配置变化: <b>%s</b>" % iosstate.LEVEL_LABEL[lv]]
     lines += ["• " + r for r in why]
     if meta.get("previous"):
-        lines.append("上一版: 第 %d 版(可对比 / 可单独取回)" % meta["previous"]["revision"])
+        lines.append("上一版: 第 %d 版（可对比或重新获取）" % meta["previous"]["revision"])
     # 服务端产物健康是**另一件事**: 上面那行说的是手机上那份要不要换, 这里说的是服务器上
     # 这个文件能不能发。混成一句会让用户去动手机, 而真正坏掉的服务端文件被温和地盖过去。
     health = iosstate.health_summary(meta, None)
@@ -4273,8 +4266,9 @@ def _ios_kb():
     return {"inline_keyboard": rows}
 
 
-IOS_INSTALL_HOWTO = ("装法: 存到「文件」App → 点开 → 设置 → 通用 → 「已下载描述文件」→ 安装。\n"
-                     "Wi-Fi/蜂窝是否启用私密 DNS 由服务器 :81 探测自动判定。")
+IOS_INSTALL_HOWTO = ("安装方法: 存储到「文件」App 并打开，然后前往「设置 → 通用 → VPN 与设备管理」，"
+                     "选择已下载的描述文件并安装。\n"
+                     "手机能连接到网关时自动启用私密 DNS，否则不启用。")
 
 # 首次启用时收下的 SSID 名单, 等用户回答"以前装过吗"之后才用。放在这里而不是塞进 state:
 # state 是"下一条文字给谁处理", 这个是"已经收到、还没能用上的输入", 两件事。
@@ -4288,12 +4282,10 @@ def _ios_first_time_ask():
     MDM。用户知道。所以问, 而不是猜: 猜"装过"会让用户白跑一趟去删一个不存在的东西, 猜
     "没装过"会让手机上悄悄多出一个永远不会被更新的描述文件, 而且哪一头都不会报错。
     """
-    return ("📱 <b>首次启用受管描述文件</b>\n\n"
-            "在这台网关上, 你<b>以前</b>安装过 PrivDNS Gateway 的 iOS 描述文件吗?\n"
-            "(服务器无法得知，需由你确认)\n\n"
-            "• 安装过 → 旧版每次生成都是随机身份, iOS 会把新的当成<b>另一个</b>描述文件。"
-            "所以要先在 iPhone 上手工删掉旧的那份;\n"
-            "• 从未安装 → 直接生成即可。\n\n" + IOS_UNKNOWN,
+    return ("📱 <b>首次生成描述文件</b>\n\n"
+            "这部 iPhone 以前安装过本网关的描述文件吗？\n\n"
+            "• 安装过: 请先在 iPhone 上删除旧的描述文件，否则新旧两份会同时存在。\n"
+            "• 从未安装: 直接生成即可。\n\n" + IOS_UNKNOWN,
             {"inline_keyboard": [
                 [{"text": "安装过，将先删除旧版", "callback_data": "iosgen:legacy"}],
                 [{"text": "从未安装", "callback_data": "iosgen:fresh"}],
@@ -4324,8 +4316,7 @@ def _ios_send(chat, ssids=None, legacy=False):
     cap = ["📱 iOS/iPadOS 私密DNS 描述文件(第 %d 版)" % cur["revision"],
            "DoT: %s" % cur["inputs"]["dot_host"]]
     if meta.get("migration_pending"):
-        cap.append("⚠️ 安装前请先在 iPhone 上删除旧的「PrivDNS Gateway」描述文件 —— "
-                   "旧版用的是随机身份, 不删的话这份会作为**另一个**描述文件并存。")
+        cap.append("⚠️ 安装前，请先在 iPhone 上删除旧的「PrivDNS Gateway」描述文件，否则新旧两份会同时存在。")
     cap.append(IOS_INSTALL_HOWTO)
     send_document(chat, "PrivDNS-Gateway.mobileconfig", data, "\n".join(cap))
     # 标记必须点名**刚发出去的那一版**。无条件给"此刻的 current"盖章的话, 发送期间别人生成了
@@ -4334,11 +4325,11 @@ def _ios_send(chat, ssids=None, legacy=False):
     try:
         st, _ = iosstate.mark_sent(cur["revision"], cur["sha256"])
         if st == iosstate.SENT_SUPERSEDED:
-            note = "\nℹ️ 期间服务器上又生成了新版本, 因此没有把这次发送记到当前版本名下。"
+            note = "\nℹ️ 发送期间生成了更新的版本，本次发送的不是最新版，请重新点击「📄 生成 / 更新描述文件」。"
     except Exception:  # noqa: BLE001
         pass                      # 记不上发送时间不影响用户已经拿到文件, 不要因此报失败
     head = ("✅ 已生成第 %d 版并发送。" % cur["revision"] if changed
-            else "✅ 已重新发送第 %d 版(网关配置没有变化, 内容与上次完全相同)。" % cur["revision"])
+            else "✅ 已重新发送第 %d 版（配置没有变化，内容与上次相同）。" % cur["revision"])
     return head + note + "\n" + "\n".join("• " + r for r in why) + "\n\n" + IOS_UNKNOWN
 
 # ── 配置备份 / 恢复 ──
@@ -4393,17 +4384,16 @@ def _ios_backup_members():
                 iosstate.verified_artifact(meta, which, IOS_ART_DIR)
             except iosstate.StateError as e:
                 raise RuntimeError(
-                    "iOS 描述文件的%s与记录对不上, 已中止备份(现网未被改动)。\n%s\n"
-                    "把它打进备份等于把这个状态固化下来。先跑 <code>sudo pdg ios recover</code> "
-                    "查明是哪一份有问题; 如需原样留档当前状态，请用 <code>sudo pdg snapshot</code>。"
+                    "iOS 描述文件的%s与记录不一致，未生成备份，当前配置未改动。\n%s\n"
+                    "请运行 <code>sudo pdg ios recover</code> 查看原因；"
+                    "如需保留当前状态，请使用 <code>sudo pdg snapshot</code>。"
                     % (name, e))
             out.append(path)
         elif os.path.exists(path):
             raise RuntimeError(
-                "iOS 描述文件记录里没有%s, 但磁盘上存在 %s —— 通常是回滚到旧快照后的残留文件。\n"
-                "已中止备份(现网未被改动): 把它打进包里, 恢复到下一台机器上就是一份自相矛盾的"
-                "记录。先跑 <code>sudo pdg ios recover</code> 查看具体情况; 如需原样留档当前状态，请用 "
-                "<code>sudo pdg snapshot</code>。" % (name, os.path.basename(path)))
+                "iOS 描述文件记录中没有%s，但服务器上存在 %s，通常是回滚后的残留文件。\n"
+                "未生成备份，当前配置未改动。请运行 <code>sudo pdg ios recover</code> 查看详情；"
+                "如需保留当前状态，请使用 <code>sudo pdg snapshot</code>。" % (name, os.path.basename(path)))
     return out
 
 
@@ -4612,17 +4602,17 @@ def _reapply_explicit_proxy(mos_bytes, cur_bytes):
              "_", PDG_REPO, cand, sip],
             capture_output=True, text=True, timeout=60)
         if r.returncode != 0:
-            return mos_bytes, ("⚠️ 备份里的 mosdns 配置是自定义形态, 未能补上「明确代理优先于国内判定」"
-                               "这一层(未擅自改动)。你指定要走出口的域名可能会被判直连 —— "
-                               "跑 <code>sudo pdg doctor</code> 看「指定域名优先级」那一项。")
+            return mos_bytes, ("⚠️ 备份中的 mosdns 配置经过自定义，未能自动补充「指定域名优先」设置。"
+                               "指定了出口的域名可能仍会直连。\n"
+                               "详情请运行 <code>sudo pdg doctor</code>，查看「指定域名优先级」。")
         with open(cand, "rb") as f:
             out = f.read()
         if out == mos_bytes:
             return mos_bytes, None
-        return out, "ℹ️ 备份来自旧版本, 已顺带补回「明确代理优先于国内判定」的分流层。"
+        return out, "ℹ️ 备份来自旧版本，已自动补充「指定域名优先」设置。"
     except Exception:  # noqa: BLE001
-        return mos_bytes, ("⚠️ 未能复核备份中的分流优先级(未擅自改动)。"
-                           "跑 <code>sudo pdg doctor</code> 看「指定域名优先级」那一项。")
+        return mos_bytes, ("⚠️ 未能检查备份中的分流优先级，未做改动。"
+                           "详情请运行 <code>sudo pdg doctor</code>，查看「指定域名优先级」。")
     finally:
         shutil.rmtree(d, ignore_errors=True)
 
@@ -4657,8 +4647,7 @@ def _stage_ios_profile(t, tmp):
         return None, None                       # 三件全无 → 不动现网的任何一份
     if iosstate is None:                        # Android: 根本没有这套模块
         raise _IosRestoreRefused(
-            "这份备份里带着 iOS 描述文件生命周期, 但本机是 Android 平台, 没有校验它所需的"
-            "模块 —— 无法确认那一组是否可信, 整笔恢复已中止(现网未被改动)。")
+            "备份中包含 iOS 描述文件，但本机为 Android 平台，无法校验。未恢复，当前配置未改动。")
     try:
         plan, note = iosstate.plan_from_tree(tmp)
     except iosstate.StateError as e:
@@ -4783,7 +4772,7 @@ def _restore_commit(tmp):
     except _IosRestoreRefused as e:
         # 点名是哪一道门 —— 不通过时用户唯一能做的判断是"这份备份能不能用", 一句
         # "恢复失败" 帮不了他。现网一个字节都没被改(事务还没提交)。
-        return False, ("⛔ 已拒绝恢复这份备份, 现网配置一个字节都没有改动。\n%s"
+        return False, ("⛔ 备份未通过检查，未恢复，当前配置未改动。\n%s"
                        % tx.redact(str(e)))
     except tx.TxBusy:
         return False, BUSY_MSG
@@ -4802,7 +4791,7 @@ def _restore_commit(tmp):
     if res["state"] == tx.COMMITTED:
         msg = "已恢复: " + ", ".join(restored) + "\n已重启 " + _core_svc() + " + mosdns"
         if subs:
-            msg += "\n(跨机导入: 已保留本机身份 " + "、".join(kept) + ", 仅导入出口、分流和规则集)"
+            msg += "\n（来自其他服务器的备份: 已保留本机的 " + "、".join(kept) + "，仅导入出口、分流和规则集）"
         if res.get("warnings"):
             msg += "\n⚠️ " + "; ".join(res["warnings"])
         return True, msg + tail
@@ -4811,7 +4800,7 @@ def _restore_commit(tmp):
                        "<code>sudo pdg tx recover %s</code>"
                        % (res.get("error", ""), "、".join(res.get("rollback_failed_items") or []) or "(未知)",
                           res["txid"])) + tail
-    return False, ("恢复失败(%s)\n已整体回滚: model / mosdns / 规则集 全部还原, 服务已恢复。"
+    return False, ("恢复失败(%s)\n已恢复到操作前的配置和服务状态。"
                    % res.get("error", "")) + tail
 
 
@@ -4883,7 +4872,7 @@ def status_text():
     g = _groups_desc(c)
     final = c["route"].get("final")
     nrules = sum(1 for r in c["route"]["rules"] if r.get("outbound"))
-    split = "国内直连" + (f" / {nrules} 条分流规则" if nrules else "") + f" / 其余→{final}"
+    split = "国内直连" + (f" / {nrules} 条分流规则" if nrules else "") + f"，其余使用 {final}"
     return ("🖥 <b>PrivDNS Gateway</b>\n\n"
             f"{dot('mosdns')} mosdns（DNS 分流, 带缓存）\n"
             f"{dot(svc)} {svc}（流量出口）\n"
@@ -4892,7 +4881,7 @@ def status_text():
             f"🌐 IP: <code>{_server_ip()}</code>\n"
             f"📤 出口({len(exits)}): {', '.join(exits)}\n"
             + (g + "\n" if g else "")
-            + f"🎯 默认出口(其余国际): <b>{final}</b>\n"
+            + f"🎯 默认出口: <b>{final}</b>\n"
             f"📚 规则集: {len(_rs_meta())} 个\n"
             f"🌏 分流: {split}\n"
             f"🛡 去广告: {_adblock_line()}")
@@ -4920,7 +4909,7 @@ def rules_text():
             doms = r.get("domain_suffix", []) + r.get("domain", [])
             if doms:
                 lines.append(f'→ <b>{r["outbound"]}</b>: ' + ", ".join(doms[:12]) + (" …" if len(doms) > 12 else ""))
-    txt = "分流规则:\n" + ("\n".join(lines) or f"(无显式规则, 其余→{c['route'].get('final')})")
+    txt = "分流规则:\n" + ("\n".join(lines) or f"暂无分流规则，全部使用默认出口 {c['route'].get('final')}")
     d = _read_direct()
     if d:
         txt += "\n\n自定义直连: " + ", ".join(d[:20])
@@ -5016,8 +5005,8 @@ def lan_list_text():
     n = len(_lan_panels())
     if n == 0:
         return ("🏠 <b>内网面板</b>\n\n尚未添加面板。\n\n"
-                "这个功能让你在外面用手机打开家里的 Web 面板(路由器后台、NAS、UPS 之类), "
-                "<b>手机上不装也不开任何 App</b>。前提是家里有一台常开的机器跑着 Tailscale 子网路由。")
+                "添加后，可在外出时用手机打开家中设备的管理页面（如路由器、NAS），手机无需安装 App。\n"
+                "家中需要有一台保持开机的设备，运行 Tailscale 子网路由。")
     return "🏠 <b>内网面板</b>（%d 个）\n\n<pre>%s</pre>" % (n, _esc(out[:3000]))
 
 
@@ -5040,9 +5029,9 @@ def lan_add_line(line):
                        "例: <code>nas nas.example.com https://192.168.1.50 insecure 跳转 来源</code>\n\n"
                        "选项(可多选):\n"
                        "• <code>insecure</code> 上游是 https 且自签证书时必填(或 <code>校验证书</code>)\n"
-                       "• <code>跳转</code> 设备把自己的内网 IP 写进跳转头时用\n"
-                       "• <code>来源</code> 设备校验 Referer/Origin 必须是自己地址时用\n"
-                       "• <code>老tls</code> 老设备只有 RSA 密钥交换套件(502 + handshake failure)")
+                       "• <code>跳转</code>: 打开后会跳转到内网 IP 的设备使用\n"
+                       "• <code>来源</code>: 会校验访问来源（Referer/Origin）的设备使用\n"
+                       "• <code>老tls</code>: 加密方式较旧的设备使用（打开时报 502）")
     name, host, target = p[0], p[1], p[2]
     args = ["add", "--name", name, "--host", host, "--target", target]
     for w in p[3:]:
@@ -5146,8 +5135,7 @@ def linktest_result_text():
     reason = st.get("reason")
     if sess is None:
         if reason == linksess.R_STATE_CORRUPT:
-            return ("⛔ 会话状态文件已损坏，本次测试无法继续。\n"
-                    "为避免给出错误结论，这里不会自动新建会话；请重新开始测试。", True)
+            return ("⛔ 测试记录已损坏，无法继续，请重新开始测试。", True)
         if reason == linksess.R_STATE_UNWRITABLE:
             return (LINK_UNWRITABLE, True)
         return ("当前没有进行中的测试。点「📡 手机链路测试」重新开始。", True)
@@ -5159,7 +5147,7 @@ def linktest_result_text():
                 "请重新开始一次测试。", True)
     if not sess.get("http_consumed"):
         left = sess.get("remaining_secs", 0)
-        return ("%s\n\n链接还有约 %d 秒有效。做完后点「🔄 查看结果」。"
+        return ("%s\n\n链接约 %d 秒后失效。完成后请点击「🔄 查看结果」。"
                 % (LINK_WAITING, left), False)
     src = sess.get("source") or {}
     inside = src.get("inside_internal_cidr")
@@ -5169,7 +5157,7 @@ def linktest_result_text():
     if inside is False:
         return ("%s\n\n（来源网段 %s）" % (LINK_OUTSIDE, seg), True)
     return ("✅ 网关已收到本次 HTTP 测试请求。\n"
-            "但服务器上没有配置内网卡来源段，无法判断这次请求是不是来自内网卡。\n"
+            "服务器未配置内网卡段，无法判断请求是否来自内网卡。\n"
             "这只证明 HTTP 测试请求到达网关，不代表 DoT、SIM/APN 或整体联网正常。"
             "\n\n（来源网段 %s）" % seg, True)
 
@@ -5197,8 +5185,8 @@ def linktest_start(chat, mid):
     if blockers:
         lines = "\n".join("• %s：%s" % (f["title"], f["detail"]) for f in blockers[:5])
         edit(chat, mid,
-             "⛔ 服务器侧还没准备好，先修好这些再测手机：\n\n%s\n\n"
-             "这时候发测试链接只会把服务器的问题误诊成手机的问题，所以本次没有创建测试会话。"
+             "⛔ 服务器存在以下问题，请处理后再测试:\n\n%s\n\n"
+             "为避免误判为手机问题，本次未开始测试。"
              % lines, LINK_DONE_KB)
         return
     # 重复点击: 已有等待中的会话就直接给现状, 不再建一个把上一个顶掉
@@ -5294,7 +5282,7 @@ def _adblock_reply(d, act):
     parts = []
     if res in ("saved_inactive",) and d.get("change") in ("added", "removed"):
         parts.append("✅ 已" + ("添加" if d["change"] == "added" else "删除") + "。")
-    parts.append(ADBLOCK_SAY.get(res, "❌ 未知结果，未做任何改动。"))
+    parts.append(ADBLOCK_SAY.get(res, "❌ 操作失败，未做任何改动。"))
     if res == "applied":
         parts = ["✅ 已" + ("添加" if d.get("change") == "added" else "删除")
                  + ("，并已生效。" if d.get("restarted") else "，规则已生效（无需重启）。")]
@@ -5327,7 +5315,7 @@ def _adblock_bulk_reply(d):
         return ADBLOCK_SAY[d["result"]]
     if d.get("error") == "TOO_MANY":
         return ("❌ 一次最多 %d 个域名，未做任何改动。\n"
-                "要导入一整份表的话，用 <code>pdg adblock source add &lt;URL&gt;</code> 更合适。"
+                "如需导入完整规则表，请使用「📚 规则集」添加链接。"
                 % BULK_MAX)
     rs = d.get("results") or []
     if not rs:
@@ -5423,12 +5411,12 @@ def _handle_cb_inner(chat, mid, data, uid=None):
             if cur and cur == dft:
                 edit(chat, mid, ADBLOCK_SRC_NONE, ADBLOCK_SRC_BACK); return
             if not raw.isdigit() or int(raw) >= len(cur):
-                edit(chat, mid, "这个列表已失效(源列表变过了)，请重新进一次「删除规则集」。",
+                edit(chat, mid, "列表已更新，请重新打开「删除规则集」。",
                      ADBLOCK_SRC_BACK); return
             url = cur[int(raw)]
             r = sh([PDG_CLI, "adblock", "source", "del", url])
             good = r.returncode == 0
-            edit(chat, mid, ("✅ 已删除 <code>%s</code>\n\n点「🔄 立即更新」让改动生效。"
+            edit(chat, mid, ("✅ 已删除 <code>%s</code>\n\n请点击「🔄 立即更新」使改动生效。"
                              if good else "❌ 删除失败：<code>%s</code>")
                  % html.escape(url), ADBLOCK_SRC_BACK); return
         if act not in ("menu", "status", "add", "del", "check", "cancel", "back",
@@ -5459,7 +5447,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
             edit(chat, mid,
                  "请发送一个规则集 URL（只接受 https、默认 443 端口、主机名是合法域名）。\n"
                  "例：<code>https://gcore.jsdelivr.net/gh/…/adblockmosdns.txt</code>\n\n"
-                 "注意：配了自定义源就是<b>替换</b>内置默认，不是追加。\n/cancel 或按下面的按钮取消。",
+                 "注意：添加后会<b>替换</b>内置默认规则集。\n/cancel 或按下面的按钮取消。",
                  ADBLOCK_CANCEL); return
         if act == "srcdel":
             state.pop(chat, None)
@@ -5474,7 +5462,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
             edit(chat, mid, "选一个要删除的规则集：", {"inline_keyboard": rows}); return
         if act == "srcreset":
             r = sh([PDG_CLI, "adblock", "source", "reset"])
-            edit(chat, mid, ("✅ 已恢复内置默认源。\n\n点「🔄 立即更新」让改动生效。"
+            edit(chat, mid, ("✅ 已恢复内置默认源。\n\n请点击「🔄 立即更新」使改动生效。"
                              if r.returncode == 0 else "❌ 恢复失败。"),
                  ADBLOCK_SRC_BACK); return
         if act == "srcupd":
@@ -5483,7 +5471,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
                 r = sh([PDG_CLI, "adblock", "update"])
                 out = _nocolor((r.stdout or "") + (r.stderr or "")).strip()[-800:] or "(没有输出)"
                 edit(chat, mid, ("✅ 规则表已更新。\n<pre>%s</pre>" if r.returncode == 0
-                                 else "❌ 更新失败（继续用上一份可用的表）：\n<pre>%s</pre>")
+                                 else "❌ 更新失败，继续使用上一份规则：\n<pre>%s</pre>")
                      % html.escape(out), ADBLOCK_SRC_BACK)
             edit(chat, mid, "正在下载并编译规则表…（几十秒，可能重启 DNS）", ADBLOCK_SRC_BACK)
             run_bg(chat, _upd); return
@@ -5494,7 +5482,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
         kind = {"add": "add", "del": "del", "check": "check"}[act]
         _adblock_pending(chat, uid, kind)
         tip = {"add": "请发送要<b>阻断</b>的域名，一次可以发多个（换行或空格分隔，最多 %d 个）。" % BULK_MAX,
-               "del": "请发送一个要<b>删除</b>的阻断规则域名（只删由本入口添加的那一条）。",
+               "del": "请发送一个要<b>删除</b>的阻断规则域名（仅能删除在此处添加的规则）。",
                "check": "请发送域名，查询当前是否会被阻断。"}[kind]
         edit(chat, mid, tip + "\n/cancel 或按下面的按钮取消。", ADBLOCK_CANCEL); return
 
@@ -5551,13 +5539,12 @@ def _handle_cb_inner(chat, mid, data, uid=None):
         _acc, _tok = _upd_check_async(chat, mid)
         _msg = None
         if _acc == ACCEPT_BUSY:
-            _msg = ("⏳ 上一次「检查更新」还在跑, 结果会更新到发起它的那条消息。"
-                    "等它出结果再点。")
+            _msg = "⏳ 正在检查更新，结果会显示在之前的消息中，请等待完成。"
         elif _acc == ACCEPT_FULL:
-            _msg = "⏳ 正在检查更新的会话太多, 本次<b>未受理</b>。稍后再点一次。"
+            _msg = "⏳ 检查更新的请求较多，请稍后重试。"
         elif _acc == ACCEPT_SUBMIT_FAIL:
-            _msg = ("❌ 后台执行器不可用, 本次<b>未受理</b>(没有任务在跑)。稍后再试; "
-                    "也可以到服务器上跑 <code>sudo pdg update</code>。")
+            _msg = ("❌ 暂时无法检查更新，请稍后重试，"
+                    "或在服务器上运行 <code>sudo pdg update</code>。")
         if _msg and _tok:
             # 身份照实传进去, 由 _upd_notice_release 自己判归属: FULL / SUBMIT_FAIL 拿到的
             # 是它**自己**那条 notice 会话, 该收; BUSY 拿到的是正在跑的那次**检查**的身份,
@@ -5566,38 +5553,38 @@ def _handle_cb_inner(chat, mid, data, uid=None):
         return
     if data == "upd_apply":
         ok = start_update()
-        edit(chat, mid, ("🚀 已开始后台更新, 约 30-60 秒后 bot 自动回来(期间可能短暂无响应)。\n"
+        edit(chat, mid, ("🚀 正在后台更新，约需 30–60 秒，期间 Bot 可能短暂无响应。\n"
                          "完成后点「🩺 自检」确认。" if ok
-                         else "❌ 启动更新失败, 请在终端跑 sudo pdg update。"), BACK); return
+                         else "❌ 无法开始更新，请在服务器上运行 sudo pdg update。"), BACK); return
     if data == "krn":
         _kernel_page_bg(chat, mid); return
     if data == "krn_up":
-        edit(chat, mid, ("⬆️ <b>换到上游最新稳定版</b>\n\n换到哪一版以点确认时上游的最新稳定版为准。"
-                         "换核时代理会断几秒; 换完自动体检, 比换核前差就换回旧核。"
-                         "结果会单独发一条消息。"),
-             {"inline_keyboard": [[{"text": "✅ 确认换核", "callback_data": "krn_up_ok"}],
+        edit(chat, mid, ("⬆️ <b>更换到上游最新稳定版</b>\n\n将更换到确认时的官方最新稳定版。"
+                         "更换期间代理会中断几秒；更换后会自动自检，结果变差则恢复原内核。"
+                         "完成后会另发消息通知结果。"),
+             {"inline_keyboard": [[{"text": "✅ 确认更换", "callback_data": "krn_up_ok"}],
                                   [{"text": "⬅️ 取消", "callback_data": "krn"}]]}); return
     if data == "krn_up_ok":
         ok = start_kernel_job("upgrade")
-        edit(chat, mid, ("🚀 已在后台换核, 结果会单独发一条消息(约半分钟到两分钟)。" if ok
-                         else "❌ 启动换核失败, 请在终端跑 sudo pdg kernel upgrade。"), KRN_BACK); return
+        edit(chat, mid, ("🚀 正在后台更换内核，约需半分钟到两分钟，完成后会另发消息通知结果。" if ok
+                         else "❌ 无法开始更换，请在服务器上运行 sudo pdg kernel upgrade。"), KRN_BACK); return
     if data == "krn_follow":
         r = sh([PDG_CLI, "kernel", "mode", "upstream"])
-        _kernel_page_bg(chat, mid, "✅ 已改成跟上游(自动默认关)。" if r.returncode == 0
-                        else "❌ 改模式失败: " + _esc(_nocolor((r.stdout or "") + (r.stderr or "")).strip()[-300:])); return
+        _kernel_page_bg(chat, mid, "✅ 已改为跟上游，自动更换默认关闭。" if r.returncode == 0
+                        else "❌ 设置失败: " + _esc(_nocolor((r.stdout or "") + (r.stderr or "")).strip()[-300:])); return
     if data == "krn_pin":
-        edit(chat, mid, ("📌 <b>改回跟发布</b>\n\n自动换核一并关闭。当前安装的若不是发布钉值, "
-                         "会在后台换回钉死版; 换核时代理会断几秒。结果会单独发一条消息。"),
+        edit(chat, mid, ("📌 <b>改回跟发布</b>\n\n自动更换会同时关闭。如果当前内核不是本项目指定的版本，"
+                         "会在后台换回，期间代理会中断几秒。完成后会另发消息通知结果。"),
              {"inline_keyboard": [[{"text": "✅ 确认改回", "callback_data": "krn_pin_ok"}],
                                   [{"text": "⬅️ 取消", "callback_data": "krn"}]]}); return
     if data == "krn_pin_ok":
         # 改模式与换回都在 `pdg kernel revert` 里(先改回跟发布, 再换回钉死版), 后台跑, 结果它自己发。
         ok = start_kernel_job("revert")
-        edit(chat, mid, ("🚀 正在后台改回跟发布并换回钉死版, 结果会单独发一条消息。" if ok
-                         else "❌ 启动失败, 请在终端跑 sudo pdg kernel revert。"), KRN_BACK); return
+        edit(chat, mid, ("🚀 正在后台改回跟发布，并换回指定版本，完成后会另发消息通知结果。" if ok
+                         else "❌ 无法开始，请在服务器上运行 sudo pdg kernel revert。"), KRN_BACK); return
     if data in ("krn_auto_on", "krn_auto_off"):
         r = sh([PDG_CLI, "kernel", "auto", "on" if data == "krn_auto_on" else "off"])
-        _kernel_page_bg(chat, mid, ("✅ 自动换核已" + ("打开: 上游稳定版发布满 3 天后由每日定时任务换上并通知。"
+        _kernel_page_bg(chat, mid, ("✅ 自动更换已" + ("开启。官方稳定版发布满 3 天后，会在每日定时任务中自动更换并通知。"
                                                        if data == "krn_auto_on" else "关闭。"))
                         if r.returncode == 0
                         else "❌ 设置失败: " + _esc(_nocolor((r.stdout or "") + (r.stderr or "")).strip()[-300:])); return
@@ -5613,9 +5600,9 @@ def _handle_cb_inner(chat, mid, data, uid=None):
         if _platform_stale(target):
             edit(chat, mid, "ℹ️ 当前已是 %s 平台，本次未切换。" % PLAT_NAME[target], PLAT_BACK); return
         ok = start_platform_job(target)
-        edit(chat, mid, ("🚀 已在后台切换到 %s, 结果会单独发一条消息(一般半分钟到两分钟; 期间 bot 可能短暂无响应)。"
+        edit(chat, mid, ("🚀 正在后台切换到 %s，约需半分钟到两分钟，期间 Bot 可能短暂无响应，完成后会另发消息通知结果。"
                          % PLAT_NAME[target]) if ok
-             else "❌ 启动平台切换失败, 请在终端跑 sudo pdg platform %s。" % target, PLAT_BACK); return
+             else "❌ 无法开始切换，请在服务器上运行 sudo pdg platform %s。" % target, PLAT_BACK); return
     if data == "traffic":
         edit(chat, mid, traffic_text(), TRAFFIC_KB); return
     if data == "conn" or data.startswith("conn:"):
@@ -5634,15 +5621,13 @@ def _handle_cb_inner(chat, mid, data, uid=None):
         _bad = [h_ for _n, h_ in ps if h_ and _sans is not None and h_ not in _sans]
         _tip = ""
         if _bad:
-            _tip = ("\n\n⚠️ 带「待重签」的面板尚未被证书覆盖，打开会提示<b>证书错误</b>。"
-                    "到网关上跑一次 <code>sudo pdg lan cert &lt;dns插件名&gt;</code> 就好"
-                    "（所有面板共用一张证书, 加过面板就要重签）。")
+            _tip = ("\n\n⚠️ 标有「待重签」的面板尚未包含在证书中，打开时会提示<b>证书错误</b>。"
+                    "请在服务器上运行 <code>sudo pdg lan cert &lt;dns插件名&gt;</code>。")
         elif _sans is None:
             _tip = "\n\n（无法读取证书，不能标出哪些面板尚未覆盖，请查看「🩺 状态」）"
         edit(chat, mid,
              "🔗 <b>打开面板</b>（点击即可打开）\n\n"
-             "⚠️ 手机要走<b>蜂窝网络</b>。连着 WiFi 时 DNS 查询不是从内网卡过来的, "
-             "网关不会劫持这些域名 —— 点了会打不开。" + _tip,
+             "⚠️ 请使用<b>蜂窝网络</b>打开，连接 Wi-Fi 时无法访问。" + _tip,
              lan_open_kb()); return
     if data == "lan_status":
         edit(chat, mid, lan_status_text(), LAN_BACK); return
@@ -5651,7 +5636,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
         edit(chat, mid,
              "请发送一行「<b>名字 域名 上游 [选项…]</b>」以添加面板。\n"
              "例: <code>nas nas.example.com https://192.168.1.50 insecure 跳转 来源</code>\n\n"
-             "上游<b>必须写字面 IP</b>(写域名的话决定连哪台机器的是 DNS, 而这台网关自己就在做 DNS 劫持)。\n\n"
+             "上游地址<b>必须填写 IP</b>，不能使用域名。\n\n"
              "选项: <code>insecure</code>/<code>校验证书</code>(https 上游二选一)、"
              "<code>跳转</code>、<code>来源</code>、<code>老tls</code>、<code>magicpath=xxx</code>\n"
              "/cancel 取消。", LAN_BACK); return
@@ -5773,8 +5758,8 @@ def _handle_cb_inner(chat, mid, data, uid=None):
         edit(chat, mid, "请发送「<b>规则集URL 出口 [名称]</b>」(后缀 .list / .txt / .yaml / .mrs)。\n"
              f"出口: {', '.join(exit_tags(load()))}\n名称可留空(之后可用「✏️ 重命名规则集」修改)。\n"
              "例: <code>https://.../Binance.list tw 币安</code>\n"
-             "· .mrs 需在末尾补类型: <code>https://.../geo.mrs tw 名称 domain</code>"
-             "(可选 domain / ipcidr / classical —— 二进制规则集判不出来, 猜错会让规则永不命中)\n"
+             "· .mrs 一般会自动识别类型；无法识别时，请在末尾补充 domain、ipcidr 或 classical，"
+             "例: <code>https://.../geo.mrs tw 名称 domain</code>\n"
              "/cancel 取消。", RULE_BACK); return
     if data == "del_rs":
         if not _rs_meta():
@@ -5815,9 +5800,9 @@ def _handle_cb_inner(chat, mid, data, uid=None):
     if data.startswith("renx:"):
         old = data[5:]; state[chat] = "rename_exit:" + old
         edit(chat, mid, f"请发送出口 <b>{old}</b> 的新名称(字母/数字/_/./-, 40 字内)。\n"
-             "分流规则、故障组、默认出口里的引用会一并同步。/cancel 取消。", EXIT_BACK); return
+             "相关规则、故障组和默认出口会同步更新。/cancel 取消。", EXIT_BACK); return
     if data == "setfinal":
-        edit(chat, mid, "「其余国际」的默认出口/组：", kb_pick("fin", exit_tags(load()), EXIT_BACK)); return
+        edit(chat, mid, "请选择默认出口:", kb_pick("fin", exit_tags(load()), EXIT_BACK)); return
     if data == "ios":
         state.pop(chat, None)
         ios_first_ssids.pop(chat, None)   # 退回这一页 = 放弃刚才那一轮首次流程
@@ -5829,9 +5814,9 @@ def _handle_cb_inner(chat, mid, data, uid=None):
     if data == "ios_ssid":
         state[chat] = "ios_ssid"
         edit(chat, mid, "📶 <b>强制直连的 Wi-Fi</b>\n"
-             "Wi-Fi/蜂窝下是否启用私密 DNS 都由 <code>:81</code> 探测自动判定(网络能走到网关才启用)。\n"
-             "若有想<b>强制直连</b>的 Wi-Fi(如公司网、探测误判的酒店网), 请发送它的名称(SSID, 多个则每行一个);"
-             "发送 <code>-</code> 表示清空名单。/cancel 取消。",
+             "手机能连接到网关时自动启用私密 DNS，否则不启用。\n"
+             "如需在某些 Wi-Fi 下始终不启用（如公司或酒店网络），请发送 Wi-Fi 名称，每行一个；"
+             "发送「-」可清空名单。/cancel 取消。",
              {"inline_keyboard": [[{"text": "⬅️ 返回", "callback_data": "ios"}],
                                   [{"text": "🏠 主菜单", "callback_data": "menu"}]]}); return
     if data == "iosgen:cancel":
@@ -5883,7 +5868,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
                              % (iosstate.FIELD_LABEL.get(k, k), iosstate.LEVEL_LABEL[lv],
                                 _ios_val(ov), _ios_val(nv)))
             if not d:
-                lines.append("两版的语义输入相同。")
+                lines.append("两个版本的配置相同。")
             lines += ["", IOS_UNKNOWN]
             edit(chat, mid, "\n".join(lines), _ios_kb())
         except Exception as e:  # noqa: BLE001
@@ -5897,8 +5882,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
                 edit(chat, mid, "尚无上一版。", _ios_kb()); return
             blob = iosstate.verified_artifact(meta, "previous")
             send_document(chat, "PrivDNS-Gateway-prev.mobileconfig", blob,
-                          "⏪ 上一版(第 %d 版)。仅重新发送旧文件，服务器记录的当前版本"
-                          "不会因此回退。\n%s" % (meta["previous"]["revision"], IOS_INSTALL_HOWTO))
+                          "⏪ 上一版（第 %d 版）。仅重新发送文件，当前版本不变。\n%s" % (meta["previous"]["revision"], IOS_INSTALL_HOWTO))
             edit(chat, mid, "✅ 上一版已发送(见上一条)。\n\n" + IOS_UNKNOWN, _ios_kb())
         except Exception as e:  # noqa: BLE001
             edit(chat, mid, "取回失败: %s" % e, MENU)
@@ -5935,9 +5919,9 @@ def _handle_cb_inner(chat, mid, data, uid=None):
              f"国际(remote): <code>{', '.join(rem) or '?'}</code>\n"
              f"国内(local): <code>{', '.join(loc) or '?'}</code>\n\n"
              f"<b>流媒体/服务解锁</b>: 当前 <b>{mode}</b>\n"
-             "• 🛬 落地出口: 解锁服务走各自落地(hk/tw)\n"
-             "• 🔓 WDA: WDA 能解锁的整体走 WDA(jp 直出 + 解锁 DNS)\n"
-             f"  ⚠️ 开 WDA 前先去解锁服务后台授权本机 IP <code>{_server_ip()}</code>(未授权时点 🔓 会被拒绝)"
+             "• 🛬 落地出口: 解锁服务使用各自的出口\n"
+             "• 🔓 WDA: 支持的服务由本机直连，并使用解锁 DNS\n"
+             f"  ⚠️ 开启 WDA 前，请先在解锁服务商后台授权本机 IP <code>{_server_ip()}</code>，未授权时无法开启。"
              + _wda_precedence_note() + "\n\n"
              "修改上游: 请发送「<b>remote 地址…</b>」或「<b>local 地址…</b>」(空格分隔多个)\n/cancel 取消。",
              {"inline_keyboard": [
@@ -5952,7 +5936,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
     if data == "tfo":
         on = _tfo_on(load())
         edit(chat, mid, f"🚀 <b>TCP Fast Open</b>\n当前: <b>{'开启' if on else '关闭'}</b>\n"
-             "降低到落地的握手延迟; 需落地端也支持, 否则自动回落普通握手。",
+             "可缩短与落地服务器建立连接的时间。落地服务器不支持时，按普通方式连接。",
              {"inline_keyboard": [[{"text": "开启", "callback_data": "tfo:on"}, {"text": "关闭", "callback_data": "tfo:off"}],
                                   [{"text": "⬅️ 返回运维", "callback_data": "nav:ops"}],
                                   [{"text": "🏠 主菜单", "callback_data": "menu"}]]}); return
@@ -6003,8 +5987,8 @@ def _handle_cb_inner(chat, mid, data, uid=None):
         sh(["systemctl", "reset-failed", "mosdns"])
         r = sh(["systemctl", "restart", "mosdns"])
         if r.returncode != 0 or not _svc_active("mosdns"):
-            edit(chat, mid, f"⚠️ {_core_svc()} 已重启, 但 <b>mosdns 未能起来</b>(DNS 当前不可用)。\n"
-                            "请到服务器上看: <code>journalctl -u mosdns -n 30</code>", OPS_BACK); return
+            edit(chat, mid, f"⚠️ {_core_svc()} 已重启，但 <b>mosdns 启动失败</b>，DNS 暂不可用。\n"
+                            "请在服务器上运行 <code>journalctl -u mosdns -n 30</code> 查看原因。", OPS_BACK); return
         edit(chat, mid, f"✅ 已重启并确认运行: {_core_svc()} + mosdns", OPS_BACK); return
     if data == "updgeo":
         edit(chat, mid, "正在更新 geosite + 规则集…", OPS_BACK)
@@ -6025,7 +6009,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
         msg = f"✅ geosite 已更新; 规则集刷新 {n} 个"
         if repaired:
             msg = (f"✅ geosite 已更新; 规则集刷新 {n} 个\n"
-                   "（当时 mosdns 未运行，已按修复模式重跑一次；建议再运行一次 <b>自检</b>）")
+                   "（更新前 mosdns 未运行，已按修复方式完成更新，建议运行一次「自检」）")
         if rs_failed:
             msg = (f"⚠️ geosite 已更新; 规则集刷新 {n} 个, 以下未刷新(继续使用上一份有效文件):\n· "
                    + "\n· ".join(str(x)[:120] for x in rs_failed[:5]))
@@ -6078,12 +6062,12 @@ def handle_text(chat, text, mid=None, uid=None):
                        ".mrs 类型一般自动识别，无法识别时再补 domain/ipcidr）。/cancel 取消。", BACK); return
         if cmd == "/delexit":
             tags = deletable_tags(load())
-            send(chat, "选择删除的出口/组：" if tags else "无可删出口", kb_pick("delx", tags) if tags else BACK); return
+            send(chat, "请选择要删除的出口/组：" if tags else "没有可删除的出口", kb_pick("delx", tags) if tags else BACK); return
         if cmd == "/setfinal":
-            send(chat, "默认出口：", kb_pick("fin", exit_tags(load()))); return
+            send(chat, "请选择默认出口:", kb_pick("fin", exit_tags(load()))); return
         if cmd == "/delrs":
             m = _rs_meta()
-            send(chat, "选择删除的规则集：" if m else "无规则集", kb_pick("delrs", list(m.keys())) if m else BACK); return
+            send(chat, "请选择要删除的规则集：" if m else "没有规则集", kb_pick("delrs", list(m.keys())) if m else BACK); return
         if cmd == "/ios":
             if not _ios_only(chat):
                 return
@@ -6137,7 +6121,7 @@ def handle_text(chat, text, mid=None, uid=None):
             r = sh([PDG_CLI, "adblock", "source", "add", text.strip()])
             out = _nocolor((r.stdout or "") + (r.stderr or "")).strip()[-400:]
             if r.returncode == 0:
-                send(chat, "✅ 已添加规则集。\n点「🔄 立即更新」才会真正下载并生效。",
+                send(chat, "✅ 已添加规则集。\n请点击「🔄 立即更新」使改动生效。",
                      ADBLOCK_SRC_BACK)
             else:
                 send(chat, "❌ 未能添加：\n<pre>%s</pre>" % html.escape(out or "(没有输出)"),
@@ -6247,7 +6231,7 @@ def handle_text(chat, text, mid=None, uid=None):
             if not (iosstate.load() or {}).get("current"):
                 ios_first_ssids[chat] = ssids
                 txt, kb = _ios_first_time_ask()
-                send(chat, ("已记下强制直连名单: %s\n\n" % (", ".join(ssids) if ssids else "(清空)"))
+                send(chat, ("已收到强制直连名单: %s\n\n" % (", ".join(ssids) if ssids else "(清空)"))
                      + txt, kb)
                 return
             send_plain(chat, _ios_send(chat, ssids, False))
@@ -6267,9 +6251,9 @@ def handle_text(chat, text, mid=None, uid=None):
     # 裸发一个像域名的文本: 当作想设 DoT 域名, 给一键按钮 (省得先点菜单进状态)
     if re.match(r"^(?=.{1,253}$)([a-z0-9-]+\.)+[a-z]{2,}$", text.lower()):
         d = text.lower()
-        send(chat, f"想把 <code>{d}</code> 设成 DoT 自定义域名吗?\n"
-                   f"先确认它的 A 记录已指向本机 <code>{_server_ip()}</code>(Cloudflare 用灰云 DNS only)。",
-             {"inline_keyboard": [[{"text": "🌐 是, 签证书并切换", "callback_data": "dosetdot:" + d}],
+        send(chat, f"是否将 <code>{d}</code> 设为 DoT 域名？\n"
+                   f"请先确认其 A 记录已指向本机 <code>{_server_ip()}</code>（Cloudflare 请选择「仅 DNS」）。",
+             {"inline_keyboard": [[{"text": "🌐 签发证书并切换", "callback_data": "dosetdot:" + d}],
                                   [{"text": "取消", "callback_data": "menu"}]]})
         return
     send_plain(chat, "发 /start 打开菜单")

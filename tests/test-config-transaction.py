@@ -368,7 +368,7 @@ def main():
         ok("刷新: 内核换上新规则集起不来 → 整批不换(旧规则集逐字节保留)且返回 0")
     else:
         bad("校验失败仍换了规则集: n=%s" % n)
-    if any("整批未更新" in x for x in failed):
+    if any("本次全部未更新" in x for x in failed):
         ok("刷新: 整批未更新时如实说明, 不谎报已更新")
     else:
         bad("整批失败没说清楚: %s" % failed)

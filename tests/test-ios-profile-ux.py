@@ -114,8 +114,8 @@ if not SENT and "iosgen:legacy" in kb_cbs(kb) and "iosgen:fresh" in kb_cbs(kb):
 else:
     bad("首次生成没有问, 或者已经先斩后奏: sent=%d cbs=%r" % (len(SENT), kb_cbs(kb)))
 check_wording("首次询问页", txt) and ok("首次询问页文案不声称设备状态")
-if "另一个" in txt and "删" in txt:
-    ok("询问页说清了后果: 不删旧的就会变成**另一个**描述文件")
+if "同时存在" in txt and "删除旧的" in txt:
+    ok("询问页说清了后果: 不删旧的就会新旧两份并存")
 else:
     bad("询问页没说清后果")
 
@@ -149,7 +149,7 @@ check_wording("迁移文件说明", cap) and ok("迁移文件说明不声称已�
 setup()
 bot.handle_cb(1, 2, "ios")
 txt, kb = EDITS[-1]
-if "第 1 版" in txt and "无法确认" in txt:
+if "第 1 版" in txt and "无法得知" in txt:
     ok("状态页给出版本号并明说服务器无法确认设备上是什么")
 else:
     bad("状态页内容不对: %r" % txt[:120])
@@ -203,7 +203,7 @@ check_wording("差异页", txt) and ok("差异页文案不声称设备状态")
 
 setup()
 bot.handle_cb(1, 2, "iosprev")
-if SENT and SENT[0][0] == "PrivDNS-Gateway-prev.mobileconfig" and "不会因此回退" in SENT[0][2]:
+if SENT and SENT[0][0] == "PrivDNS-Gateway-prev.mobileconfig" and "当前版本不变" in SENT[0][2]:
     ok("取回上一版只是把旧文件再给一次, 并说明当前版本不会回退")
 else:
     bad("取回上一版不对: %r" % ([s[0] for s in SENT],))

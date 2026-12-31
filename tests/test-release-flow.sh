@@ -58,7 +58,7 @@ grep -q 'mb.returncode == 0' "$ROOT/deploy/bot/pdg-bot.py" \
   || fail "bot update check must distinguish merge-base success"
 grep -q 'mb.returncode == 1' "$ROOT/deploy/bot/pdg-bot.py" \
   || fail "bot update check must distinguish not-ancestor from git errors"
-grep -q 'merge-base 判断失败' "$ROOT/deploy/bot/pdg-bot.py" \
+grep -q '无法比较版本(git merge-base 返回' "$ROOT/deploy/bot/pdg-bot.py" \
   || fail "bot update check must report merge-base git errors instead of treating them as up-to-date"
 
 ! grep -q '1\.12\.9' "$ROOT/docs/INSTALL.md" \

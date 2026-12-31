@@ -117,7 +117,7 @@ def main():
         capture_output=True, text=True,
         env=dict(os.environ, PDG_LOCKFILE=badlock, PDG_BOT_TOKEN="", PDG_BOT_ALLOWED=""))
     out = r.stdout
-    if "GOT=False" in out and "锁文件不可用" in out:
+    if "GOT=False" in out and "无法锁定配置文件" in out:
         ok("Bot: 锁文件不可用 → _cfg_guard 给 False 且文案点明是锁不可用(不再退化成仅进程内锁)")
     else:
         bad("Bot 锁降级没堵住: %s %s" % (out[:160], r.stderr[:120]))

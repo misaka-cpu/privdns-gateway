@@ -132,7 +132,7 @@ EDITS = []
 bot.edit = lambda chat, mid, text, kb=None: EDITS.append((text, kb))
 bot.run_bg = lambda chat, fn: fn()
 bot._handle_cb_inner(1, 2, "krn_up")
-check("确认换核" in str(EDITS[-1][1]) and not RUNS, "krn_up 只出确认页, 不动手")
+check("确认更换" in str(EDITS[-1][1]) and not RUNS, "krn_up 只出确认页, 不动手")
 bot._handle_cb_inner(1, 2, "krn_up_ok")
 check(RUNS and RUNS[-1] == ["systemd-run", "--collect", bot.PDG_CLI, "kernel", "upgrade", "--notify"],
       "krn_up_ok → systemd-run pdg kernel upgrade --notify(实得 %s)" % (RUNS[-1] if RUNS else None))

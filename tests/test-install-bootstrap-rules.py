@@ -330,7 +330,7 @@ if re.search(r'PDG_TX_MODE="repair"', branch):
     ok("重试时用 repair 模式")
 else:
     bad("重试没用 repair 模式")
-if "当时 mosdns 未运行" in branch and "再运行一次 <b>自检</b>" in branch:
+if "更新前 mosdns 未运行" in branch and "建议运行一次「自检」" in branch:
     ok("并如实告诉用户走的是修复模式, 让他再运行一次自检")
 else:
     bad("修复模式重试后没如实告知")

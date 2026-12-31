@@ -69,7 +69,7 @@ rs = next(r for r in cfg["route"]["rules"] if r.get("rule_set"))
 assert rs["outbound"] == "hk2"                               # 规则集规则
 assert cfg["route"]["final"] == "hk2"                        # 默认出口
 assert meta["rs_11111111"]["outbound"] == "hk2"              # 规则集元数据
-assert "hk2" in msg and "已改名" in msg
+assert "hk2" in msg and "已重命名" in msg
 
 # ── 改故障组名: auto → main, 指向组的规则级联 ──
 ok, msg = bot.rename_exit("auto", "main")
@@ -84,7 +84,7 @@ assert not ok, msg
 ok, msg = bot.rename_exit("nope", "x")                       # 不存在
 assert not ok, msg
 ok, msg = bot.rename_exit("tw", "main")                      # 与现有出口/组重名
-assert not ok and "占用" in msg, msg
+assert not ok and "已被使用" in msg, msg
 ok, msg = bot.rename_exit("tw", "tw")                        # 同名
 assert not ok, msg
 ok, msg = bot.rename_exit("tw", "中文名")                     # 非法字符(清洗后无字母数字)

@@ -154,8 +154,8 @@ else:
     bad("没有取消的出口: %r" % (kb_cbs(asked[-1]) if asked else None))
 txt = "\n".join(last_texts())
 check_wording("首次询问页(文本流)", txt) and ok("询问页文案不声称服务器知道手机上有什么")
-if "另一个" in txt and "删" in txt:
-    ok("询问页说清了后果: 不删旧的就会变成另一个描述文件")
+if "同时存在" in txt and "删除旧的" in txt:
+    ok("询问页说清了后果: 不删旧的就会新旧两份并存")
 else:
     bad("询问页没说清后果: %s" % txt[-200:])
 

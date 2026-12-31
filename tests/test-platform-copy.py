@@ -95,12 +95,12 @@ def main():
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     src = (ROOT / "deploy" / "bot" / "pdg-bot.py").read_text(encoding="utf-8")
     for phrase in ("按探测延迟选择出口，并在出口不可用时切换",   # 故障组
-                   "指定并校验过的内核版本"):                     # 更新页
+                   "一并安装该版本指定的内核"):                   # 更新页
         assert phrase in src, f"pdg-bot.py 缺文案: {phrase}"
-    # README 与 Bot 语义一致: 共享关键短语都在两处出现
+    # README 里对应的两句
     for phrase in ("按探测延迟选择出口", "指定并校验过的"):
         assert phrase in readme, f"README 缺一致文案: {phrase}"
-    ok("故障组/更新文案在 Bot 与 README 中一致")
+    ok("故障组/更新文案在 Bot 与 README 中都在")
     # v1.6.0: 换核 UI 已移除 —— Bot 源码里不该再有 switch-core 调用
     assert "switch-core" not in src, "pdg-bot.py 仍残留 switch-core 调用"
     ok("Bot 源码无 switch-core 残留")

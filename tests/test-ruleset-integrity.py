@@ -152,7 +152,7 @@ def main():
         okr, msg = bot.add_ruleset("https://example.com/list.srs", "hk")
         if okr:
             bad(".srs 仍被接受(它进不了 mihomo 运行配置)")
-        if ".srs" not in msg or "mihomo" not in msg:
+        if "不支持 .srs" not in msg or ".mrs" not in msg:
             bad(f".srs 拒绝文案不清楚: {msg}")
         ok(f".srs 入口即拒并说明原因: {msg[:48]}…")
         # 拒绝之后不得留下半截状态

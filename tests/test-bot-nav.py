@@ -20,7 +20,7 @@ assert _edits >= 3, "重启分支应当分别处理: 内核失败 / mosdns 起�
 # 每次编辑都配一个 OPS_BACK(消息可能跨行, 所以数总量而不是逐行看)
 assert _restart_branch.count("OPS_BACK") >= _edits, "restart result must stay in ops navigation"
 assert "MENU)" not in _restart_branch, "重启结果不该刷出一级菜单"
-assert "mosdns 未能起来" in _restart_branch, (
+assert "mosdns 启动失败" in _restart_branch, (
     "mosdns 重启结果必须核实 —— 不能只看 apply_sb 成功就回「已重启」"
 )
 assert 'msg = f"✅ geosite 已更新; 规则集刷新 {n} 个"' in bot and "edit(chat, mid, msg, OPS_BACK)" in bot, (
