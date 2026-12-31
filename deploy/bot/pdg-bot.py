@@ -537,13 +537,19 @@ def _remember_page(chat, mid, text, kb):
             _intent.pop(next(iter(_intent)))
 
 
+def _edited(r):
+    """改成了, 或者消息本来就是这个样子(内容没变时点「刷新」, Telegram 回 400 not modified)。
+    后一种不是 HTML 写错: 再用纯文本发一次, 页面上就会露出 <b> 这样的标签。"""
+    return bool(r.get("ok")) or "message is not modified" in str(r.get("description") or "")
+
+
 def edit(chat, mid, text, kb=None):
     p = {"chat_id": chat, "message_id": mid, "text": text, "parse_mode": "HTML",
          "reply_markup": kb or MENU, "disable_web_page_preview": True}
-    if post("editMessageText", p).get("ok"):
+    if _edited(post("editMessageText", p)):
         _remember_page(chat, mid, text, kb); return
     p.pop("parse_mode", None)        # 先退回纯文本重试编辑(原地保留键盘)
-    if post("editMessageText", p).get("ok"):
+    if _edited(post("editMessageText", p)):
         _remember_page(chat, mid, text, kb); return
     send(chat, text, kb)             # 仍不行(如消息已删)再发新消息
 
@@ -560,13 +566,13 @@ def edit_only(chat, mid, text, kb=None, deadline=None):
         return post("editMessageText", pp) if deadline is None else post("editMessageText", pp, deadline)
 
     r = _post(p)
-    if r.get("ok"):
+    if _edited(r):
         _remember_page(chat, mid, text, kb); return True
     if deadline is not None and time.monotonic() >= deadline:
         print("edit_only give up: deadline"); return False   # 期限到了就不再回退重试
     p.pop("parse_mode", None)        # HTML 解析失败(文本含 < & 等)→ 退回纯文本再试一次
     r = _post(p)
-    if r.get("ok"):
+    if _edited(r):
         _remember_page(chat, mid, text, kb); return True
     print("edit_only skipped", (r or {}).get("error_code"), flush=True)
     return False
@@ -590,17 +596,28 @@ def delete_credential_async(chat, mid):
             send_plain(chat, "未能自动删除含凭据的上一条消息,请手动删除")
     threading.Thread(target=go, daemon=True).start()
 
+_CB_REUSE = 50                      # 空了多久以内的连接还敢用: 主轮询那条平时就要空放 50 秒
+_cb_conn: list = []                 # 停转圈上一次用完留下的连接, 最多一条: (连接, 用完的时刻)
+_cb_conn_lock = threading.Lock()
+
+
 def answer_cb_async(cb_id):
     """后台停掉按钮转圈(独立连接, 不占用主 keep-alive、不阻塞主循环)。
-    主循环改完内容(edit)就能立刻回到 getUpdates → 连续点菜单不再为'停转圈'多等一个来回。"""
+    主循环改完内容(edit)就能立刻回到 getUpdates → 连续点菜单不再为'停转圈'多等一个来回。
+    连接用完留给下一次: 新建一条要多跑两三个来回, 连着点时转圈会明显停得晚。"""
     def go():
-        try:
-            urllib.request.urlopen(urllib.request.Request(
-                "https://api.telegram.org/bot" + TOKEN + "/answerCallbackQuery",
-                data=json.dumps({"callback_query_id": cb_id}).encode(),
-                headers={"Content-Type": "application/json"}), timeout=20).read()
-        except Exception:  # noqa: BLE001
-            pass
+        with _cb_conn_lock:
+            old = _cb_conn.pop() if _cb_conn else None
+        if old and time.monotonic() - old[1] > _CB_REUSE:      # 空太久的可能早断了, 不等它超时
+            old[0].close(); old = None
+        _tls.conn = old and old[0]                             # post() 用本线程的这一条
+        post("answerCallbackQuery", {"callback_query_id": cb_id}, time.monotonic() + 20)
+        conn, _tls.conn = getattr(_tls, "conn", None), None
+        with _cb_conn_lock:
+            if conn is not None and not _cb_conn:
+                _cb_conn.append((conn, time.monotonic())); conn = None
+        if conn is not None:                                   # 同时点了几下: 只留一条
+            conn.close()
     threading.Thread(target=go, daemon=True).start()
 
 # ── 机读事件(docs/events.md): 与 pdg.sh 的 _pdg_event 同一格式、同一个 SYSLOG_IDENTIFIER(pdg-event)。
@@ -2334,10 +2351,15 @@ def _unlock_line(v):
     return v[0] + (f" · {v[1]}" if v[1] else "")
 
 
+def _bj(fmt):
+    """给人看的时刻一律按北京时间: 服务器多半是 UTC, 直接显示会差 8 小时。"""
+    return time.strftime(fmt, time.gmtime(time.time() + 8 * 3600))
+
+
 def _unlock_home():
     """每行都按服务**此刻**走的出口取结果: 换了出口就显示新出口的, 那个出口没测过就是「待检测」。"""
     import unlocktest as ut
-    c = load(); today = time.strftime("%m-%d"); lines = []
+    c = load(); today = _bj("%m-%d"); lines = []
     for s in ut.SITES:
         tag = _singbox_route(s[2])[0]
         try:
@@ -2370,7 +2392,7 @@ def unlock_run(key):
         got = ut.run(where, live)
     except Exception as e:  # noqa: BLE001        # 不打印异常正文: 可能带节点信息
         return f"没测成({type(e).__name__}): 内核没在运行, 或临时内核起不来。先点「自检」看看。", RULE_BACK
-    at = (time.strftime("%m-%d"), time.strftime("%H:%M"))
+    at = (_bj("%m-%d"), _bj("%H:%M"))
     for (k, x), v in got.items():
         _unlock_last[_unlock_key(c, k, x)] = v + at
     if not site:
@@ -2725,7 +2747,7 @@ def _klog_page(buf, left=None):
     body = "\n".join(lines) or ("还没听到新的连接, 打开手机上的 App 试试。" if left is not None else "没有听到新的连接。")
     first = {"text": "⏹ 停", "callback_data": "klog:stop"} if left is not None else {"text": f"再听 {KLOG_SECS} 秒", "callback_data": "klog"}
     return (f"📜 <b>实时日志</b> · {f'还听 {left} 秒' if left is not None else '停了'}\n" + body
-            + "\n\n只有新建的连接会出现; 已经连着的看「现在连着什么」。", {"inline_keyboard": [[first]] + _back_rows(LIVE_BACK)})
+            + "\n\n只有新建的连接会出现; 已经连着的看「现在连着什么」。时间是北京时间。", {"inline_keyboard": [[first]] + _back_rows(LIVE_BACK)})
 
 
 def _klog_open():
@@ -2769,7 +2791,7 @@ def _klog_watch(chat, mid, ver, me):
                 if not head:
                     *full, part = part.split(b"\n")
                     for x in full:
-                        _klog_add(me["buf"], x, time.strftime("%H:%M:%S"), direct, names)
+                        _klog_add(me["buf"], x, _bj("%H:%M:%S"), direct, names)
                 if time.monotonic() >= nxt and time.monotonic() < end - 1:
                     nxt += KLOG_EVERY
                     show(_klog_page(me["buf"], int(end - time.monotonic())))
@@ -5670,6 +5692,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
         edit(chat, mid, "改到哪个出口:", {"inline_keyboard": rows}); return
     if data.startswith("ero:"):
         _, idx, target = data.split(":", 2)
+        edit(chat, mid, "⏳ 正在设置…", RULE_BACK)
         ok, msg = reassign_rule(int(idx), target); edit(chat, mid, msg if ok else ("❌ " + msg), RULE_BACK); return
     if data == "appx":
         edit(chat, mid, *_app_page()); return
@@ -5754,6 +5777,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
              f"当前: <b>{cur or '默认出口'}</b>\n手机里 Telegram→设置→数据和存储→代理 填 SOCKS5 <code>{_server_ip()}:8445</code>。",
              {"inline_keyboard": rows}); return
     if data.startswith("tgx:"):
+        edit(chat, mid, "⏳ 正在设置…", MENU)
         ok, msg = set_tg_exit(data[4:])
         if ok:
             msg += ("\n\n在 Telegram → 设置 → 数据和存储 → 代理 → 加 <b>SOCKS5</b>:\n"
@@ -5912,6 +5936,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
                                   [{"text": "⬅️ 返回运维", "callback_data": "nav:ops"}],
                                   [{"text": "🏠 主菜单", "callback_data": "menu"}]]}); return
     if data in ("tfo:on", "tfo:off"):
+        edit(chat, mid, "⏳ 正在设置…", OPS_BACK)
         ok, msg = set_tfo(data == "tfo:on"); edit(chat, mid, msg if ok else ("❌ " + msg), OPS_BACK); return
     if data == "panel":
         on = _panel_on()
@@ -5949,6 +5974,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
     if data == "restart":
         # apply_sb 只管到内核那一半; mosdns 重启的结果以前直接丢掉 —— mosdns 起不来时
         # 用户照样收到"✅ 已重启", 而这台机器的 DNS 已经断了。两边都要核实。
+        edit(chat, mid, "⏳ 正在重启…", OPS_BACK)
         ok, msg = apply_sb(lambda c: None)
         if not ok:
             edit(chat, mid, msg, OPS_BACK); return
@@ -5983,13 +6009,16 @@ def _handle_cb_inner(chat, mid, data, uid=None):
                    + "\n· ".join(str(x)[:120] for x in rs_failed[:5]))
         edit(chat, mid, msg, OPS_BACK); return
     if data.startswith("delx:"):
+        edit(chat, mid, "⏳ 正在设置…", EXIT_BACK)
         ok, msg = del_exit(data[5:])
         edit(chat, mid, ("✅ " if ok else "❌ ") + msg, EXIT_BACK); return
     if data.startswith("fin:"):
         tag = data[4:]
+        edit(chat, mid, "⏳ 正在设置…", EXIT_BACK)
         ok, msg = apply_sb(lambda c: c["route"].__setitem__("final", tag))
         edit(chat, mid, f"✅ 默认出口 → {tag}" if ok else msg, EXIT_BACK); return
     if data.startswith("delrs:"):
+        edit(chat, mid, "⏳ 正在设置…", RULE_BACK)
         ok, msg = del_ruleset(data[6:]); edit(chat, mid, ("✅ " if ok else "") + msg, RULE_BACK); return
 
 # ── 文本 ──

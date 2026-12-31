@@ -1320,6 +1320,10 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-live-conn.py
 
+      - name: "Bot 点一下按钮 (内容没变只发一次/停转圈复用连接/时刻按北京时间)"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: python3 tests/test-bot-tap.py
+
       - name: "紧急默认出口 (只改 route.final/三目标同事务/原值不被覆盖/stale 拒绝)"
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-emergency-exit.py
