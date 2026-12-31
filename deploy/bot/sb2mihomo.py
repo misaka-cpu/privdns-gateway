@@ -431,6 +431,20 @@ _UNLOCK_NAME = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+")      # 清单里
 PURE_IP_PAYLOAD = ["DOMAIN-REGEX,^$"]
 
 
+def unlock_dns(domains):
+    """WDA 开着时内核配置里的 dns 段; 清单空(没开)返回 None = 不写这一段。自检也拿它跟现网那份比。
+
+    这批域名是本机直出, 得拿到解锁 DNS 给的中继地址, 而只有本机 mosdns 会去问它。没有 dns 段时内核
+    **同时**问 resolv.conf 里的每一台、谁先答用谁, 后备的 1.1.1.1 通常更近, 于是拿到的多半是真实地址。
+    这里点名: 这批域名只问本机; 其余照旧用系统那几台。
+    ipv6 不写就是关, 会让其余直出流量从此不走 IPv6; normal = 不做假 IP, 也不记地址对应的域名。"""
+    names = [d for d in domains or [] if _UNLOCK_NAME.fullmatch(d)]
+    if not names:
+        return None
+    return {"enable": True, "ipv6": True, "enhanced-mode": "normal", "nameserver": ["system"],
+            "nameserver-policy": {"+." + d.lower(): "udp://127.0.0.1:53" for d in names}}
+
+
 def singbox_to_mihomo(sb, *, redir_port=7893, controller="127.0.0.1:9090",
                       secret=None, external_ui=None, external_ui_url=None,
                       tls_ports=None, http_ports=None, rulesets=None,
@@ -537,14 +551,9 @@ def singbox_to_mihomo(sb, *, redir_port=7893, controller="127.0.0.1:9090",
         # 换成非环回地址也一样 —— 是解析这一步走不通, 不是环回被拒)。要让它连到本机
         # 反代, 只能用 mihomo 自己的 hosts: 段。
         cfg["hosts"] = lan_hosts
-    unlock = [d for d in unlock_domains or [] if _UNLOCK_NAME.fullmatch(d)]
-    if unlock:
-        # WDA 开着: 这批域名是本机直出, 得拿到解锁 DNS 给的中继地址, 而只有本机 mosdns 会去问它。
-        # 没有 dns 段时内核**同时**问 resolv.conf 里的每一台、谁先答用谁, 后备的 1.1.1.1 通常更近,
-        # 于是拿到的多半是真实地址。这里点名: 这批域名只问本机; 其余照旧用系统那几台。
-        # ipv6 不写就是关, 会让其余直出流量从此不走 IPv6; normal = 不做假 IP, 也不记地址对应的域名。
-        cfg["dns"] = {"enable": True, "ipv6": True, "enhanced-mode": "normal", "nameserver": ["system"],
-                      "nameserver-policy": {"+." + d.lower(): "udp://127.0.0.1:53" for d in unlock}}
+    dns = unlock_dns(unlock_domains)
+    if dns:
+        cfg["dns"] = dns
     if listeners:
         cfg["listeners"] = listeners
     if secret:

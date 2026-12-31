@@ -7,6 +7,7 @@
   · 没开 WDA 的机器, 内核配置逐字节不变;
   · 每一条渲染路径都带着它(Bot 事务、命令行重渲、恢复备份、救援、重装) —— 漏一条不会报错, 只是解锁悄悄失效;
   · 开 / 关那一下按**新**清单渲染, 不看盘上还没换掉的旧清单;
+  · 升级不重写内核配置, 所以自检得认出"WDA 开着、配置还是旧的", 照它说的点一下就好;
   · 真内核照这份配置, 确实只向该问的那台问。
 """
 import ast
@@ -46,6 +47,7 @@ def load_mod(name, rel):
 
 
 bot = load_mod("pdg_bot", "deploy/bot/pdg-bot.py")
+import checks  # noqa: E402
 import mihomorender as M  # noqa: E402
 import sb2mihomo as S  # noqa: E402
 tx = importlib.import_module("pdgtx")
@@ -63,6 +65,7 @@ bot.RS_META = TMP + "/opt/pdg-bot/rulesets.json"
 bot.LAN_TABLE_FILE = TMP + "/etc/privdns-gateway/lan-panels.json"
 bot.MOSDNS_RULES = TMP + "/etc/mosdns/rules"
 UNLOCK = bot.MOSDNS_RULES + "/unlock.txt"
+checks.MIHOMO_CFG, checks.UNLOCK_FILE = bot.MIHOMO_CFG, UNLOCK
 bot._platform = lambda: "android"
 bot._wda_authorized = lambda: True
 bot._unlock_precheck = lambda domains: (True, "")
@@ -122,10 +125,25 @@ put(TMP + "/list", "# 注释\ndomain:a.example\n\n  domain:b.example  \nfull:c.e
 eq("清单: 只认 domain: 行; 读不到当没开", (M.read_unlock_domains(TMP + "/list"), M.read_unlock_domains(TMP + "/没有")),
    (["a.example", "b.example"], []))
 
+
+
+def doctor():
+    """自检里这一行: (级别, 说明); 不显示就是 None。走 run(), 没登记进清单的话这里看不到。"""
+    rows = [r for r in checks.run([f for f in checks.ALL if f.__name__ == "check_wda_dns"])]
+    return (rows[0][0], rows[0][2]) if rows else None
+
+
+def old_config(edit=lambda c: c.pop("dns", None)):
+    c = live()
+    edit(c)
+    put(bot.MIHOMO_CFG, json.dumps(c, ensure_ascii=False, indent=2))
+
+
 # ══ 2. Bot: 开 → 做别的改动 → 关(真事务)══════════════════════════════════════
 eq("先做一次普通改动", bot.apply_sb(lambda c: c["route"].__setitem__("final", "jp"))[0], True)
 before = Path(bot.MIHOMO_CFG).read_bytes()
 eq("没开 WDA 的机器没有 dns 段", "dns" in live(), False)
+eq("自检: 没开 WDA 不显示", doctor(), None)
 okp, msg = bot.set_wda_mode(True)
 eq("打开 WDA: 事务成功, 当场就带上全部解锁域名", (okp, live().get("dns")), (True, section(bot.WDA_DOMAINS)))
 wda = [r["domain_suffix"] for r in bot.load()["route"]["rules"] if r.get("outbound") == "jp" and "domain_suffix" in r]
@@ -135,6 +153,27 @@ eq("开着时做别的改动: 还在", live().get("dns"), section(bot.WDA_DOMAIN
 on_bytes = Path(bot.MIHOMO_CFG).read_bytes()
 eq("两条渲染路径写出来的一样", (bot._render_mihomo_bytes(bot.load())[0] == on_bytes, bot._render_mihomo_file() is not None,
                       Path(bot.MIHOMO_CFG).read_bytes() == on_bytes), (True, True, True))
+
+FINE = ("ok", "%d 个解锁域名只问本机 DNS" % len(bot.WDA_DOMAINS))
+eq("自检: 开着、配置也是新的", doctor(), FINE)
+for what, edit in (("老版本渲染的, 没有这一段", lambda c: c.pop("dns")),
+                   ("少一个域名", lambda c: c["dns"]["nameserver-policy"].popitem()),
+                   ("问的不是本机", lambda c: c["dns"]["nameserver-policy"].update({"+.netflix.com": "udp://1.1.1.1:53"}))):
+    bot._render_mihomo_file()
+    old_config(edit)
+    row = doctor() or ("没显示", "")
+    eq("自检: 配置是旧的(%s)→ 黄灯, 不是红灯, 说清点哪里" % what,
+       (row[0], "解锁多半没起作用" in row[1], "再点一次「🔓 解锁走 WDA」" in row[1]), ("warn", True, True))
+eq("照自检说的点一次 🔓(不先关): 配置重写, 自检转绿", (bot.set_wda_mode(True)[0], doctor(), Path(bot.MIHOMO_CFG).read_bytes() == on_bytes),
+   (True, FINE, True))
+src = (ROOT / "deploy/bot/pdg-bot.py").read_text(encoding="utf-8")
+eq("自检说的那一页、那个按钮真有", ["「%s」" % t in row[1] and '"text": "%s", "callback_data": "%s"' % (t, d) in src
+                      for t, d in (("🌐 DNS 上游", "dnsup"), ("🔓 解锁走 WDA", "wda:on"))], [True, True])
+put(bot.MIHOMO_CFG, "{坏的")
+eq("自检: 内核配置读不懂 → 不显示(别的项会报)", doctor(), None)
+os.remove(bot.MIHOMO_CFG)
+eq("自检: 内核配置不在 → 不显示", doctor(), None)
+bot._render_mihomo_file()
 
 # ══ 3. 不经 Bot 的几条路 ═════════════════════════════════════════════════════
 paths = {"rs_meta_path": bot.RS_META, "platform_file": TMP + "/etc/privdns-gateway/platform",

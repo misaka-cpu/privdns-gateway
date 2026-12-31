@@ -2425,6 +2425,29 @@ def check_rule_precedence():
     return ("ok", "分流优先级", "用户指定的域名规则均优先于系统自动规则")
 
 
+def check_wda_dns():
+    """WDA 开着时, 内核配置里有没有「解锁域名只问本机 DNS」那一段。
+
+    pdg update 只换程序、不重写内核配置, 所以升级前就开着 WDA 的机器, 配置可能一直是老版本渲染的:
+    按钮写着开, 解锁却多半不起作用, 哪里都不报错。WDA 没开、或内核配置读不出来(「分流优先级」会说)
+    就不显示。只提示不报红: 报红会让 pdg update 回滚, 而回滚去的旧版本正好没有这一段。"""
+    try:
+        import mihomorender
+        import sb2mihomo
+        want = sb2mihomo.unlock_dns(mihomorender.read_unlock_domains(UNLOCK_FILE))
+        if not want:
+            return None
+        with open(MIHOMO_CFG, encoding="utf-8") as f:
+            have = json.load(f).get("dns")
+    except (ImportError, AttributeError, OSError, ValueError):
+        return None
+    if have == want:
+        return ("ok", "WDA 解锁 DNS", "%d 个解锁域名只问本机 DNS" % len(want["nameserver-policy"]))
+    return ("warn", "WDA 解锁 DNS",
+            "WDA 开着, 但代理内核还在用旧的配置, 解锁多半没起作用。→ 在 Bot 的「🌐 DNS 上游」里再点一次"
+            "「🔓 解锁走 WDA」(不用先关), 配置就会重写")
+
+
 def check_nft_input_chains():
     """除 table inet pdg 外还有挂 hook input 的 base chain → 本项目的放行会被架空。
 
@@ -3088,7 +3111,7 @@ ALL = [check_platform, check_services, check_bot_credentials, check_health_timer
        check_adblock,
        check_mosdns_ratelimit, check_mosdns_explicit_proxy, check_ruleset_hijack,
        check_nft_extra, check_rescue_firewall, check_geosite_db, check_mem,
-       check_cert, check_cert_dir_sync, check_dns, check_core_config, check_rulesets, check_rule_precedence,
+       check_cert, check_cert_dir_sync, check_dns, check_core_config, check_rulesets, check_rule_precedence, check_wda_dns,
        check_transactions, check_install_manifest]
 ALERT = [check_services, check_dns, check_cert, check_redirect, check_proxy_path]  # healthcheck 用的轻量子集(运行期故障)
 DEEP = [check_deep_lan_acl,
