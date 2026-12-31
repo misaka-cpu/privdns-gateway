@@ -427,7 +427,7 @@ def _nav(key):
              {"text": "✏️ 改名", "callback_data": "ren_exit"}],
             [{"text": "🔀 新建故障组", "callback_data": "add_grp"}, {"text": "✏️ 改故障组", "callback_data": "edit_grp"}]]),
         "rule": ("📑 <b>分流管理</b> — 选一项:", [
-            [{"text": "📱 按应用选出口", "callback_data": "appx"}, {"text": "解锁测试", "callback_data": "ulk"}],
+            [{"text": "📱 按应用选出口", "callback_data": "appx"}, {"text": "🔓 解锁测试", "callback_data": "ulk"}],
             [{"text": "📋 规则", "callback_data": "rules"}, {"text": "➕ 加规则", "callback_data": "add_rule"},
              {"text": "🗑 删规则", "callback_data": "del_rule"}],
             [{"text": "✏️ 改出口", "callback_data": "edit_rule"}, {"text": "📚 加规则集", "callback_data": "add_rs"},
@@ -2338,11 +2338,12 @@ def _unlock_home():
         except Exception:  # noqa: BLE001        # 内核没在运行, 问不到故障组选中了谁: 页面照样打开
             shown, x = tag, None
         v = _unlock_last.get(_unlock_key(c, s[0], x))
-        lines.append(f"{s[1]}: {_unlock_line(v) if v else '待检测'}({shown})" + (f" {v[3] if v[2] == today else v[2]}" if v else ""))
-    btns = [{"text": s[1], "callback_data": "ulk:" + s[0]} for s in ut.SITES]
+        lines.append(f"{s[5]} {s[1]}: {_unlock_line(v) if v else '待检测'}({shown})" + (f" {v[3] if v[2] == today else v[2]}" if v else ""))
+    # 一行三个, 「YouTube Premium」带上图标放不下, 按钮上写短名
+    btns = [{"text": f"{s[5]} {s[1].replace(' Premium', '')}", "callback_data": "ulk:" + s[0]} for s in ut.SITES]
     rows = [[{"text": "测试全部", "callback_data": "ulk:all"}]] + [btns[i:i + 3] for i in range(0, len(btns), 3)]
     rows.extend(_back_rows(RULE_BACK))
-    return ("<b>解锁测试</b>\n" + "\n".join(lines) + "\n\n括号里是它现在走的出口, 后面是什么时候测的。"
+    return ("🔓 <b>解锁测试</b>\n" + "\n".join(lines) + "\n\n括号里是它现在走的出口, 后面是什么时候测的。"
             "点服务名, 看它在每个出口上的结果。", {"inline_keyboard": rows})
 
 
@@ -2374,7 +2375,7 @@ def unlock_run(key):
     if site[3]:
         rows[0].append({"text": "给它选出口", "callback_data": "appk:" + site[3]})
     rows.append([{"text": "返回解锁测试", "callback_data": "ulk"}])
-    return f"<b>{site[1]}</b> 在各出口上:\n" + "\n".join(lines) + f"\n\n{at[1]} 测完。", {"inline_keyboard": rows}
+    return f"{site[5]} <b>{site[1]}</b> 在各出口上:\n" + "\n".join(lines) + f"\n\n{at[1]} 测完。", {"inline_keyboard": rows}
 
 
 def refresh_rulesets():

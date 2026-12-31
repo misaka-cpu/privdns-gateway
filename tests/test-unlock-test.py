@@ -275,7 +275,7 @@ eq("测试全部: 每个服务只按现在走的出口测一次", jobs[0], [(s[0
 AT = re.compile(r" \d\d:\d\d$")
 lines = [AT.sub(" 时刻", x) for x in text.split("\n")]
 eq("测试全部: 写结果、地区、出口; 故障组写明此刻选中的成员",
-   ("ChatGPT: 支持 · JP(us) 时刻" in lines, "Netflix: 支持 · HK(grp → hk) 时刻" in lines, "Claude: 支持 · JP(jp) 时刻" in lines, "待检测" in text), (True, True, True, False))
+   ("🤖 ChatGPT: 支持 · JP(us) 时刻" in lines, "🎬 Netflix: 支持 · HK(grp → hk) 时刻" in lines, "✴️ Claude: 支持 · JP(jp) 时刻" in lines, "待检测" in text), (True, True, True, False))
 eq("再打开页面: 上次的结果还在", "Netflix: 支持 · HK(grp → hk)" in tap("ulk")[0], True)
 text, kb = tap("ulk:netflix")
 eq("单个服务: 每个出口测一次, 现在走的排第一", jobs[0], [("netflix", "hk"), ("netflix", "DIRECT"), ("netflix", "us")])
@@ -285,7 +285,7 @@ eq("单个服务: 能直接去选出口", [b["callback_data"] for r in kb["inlin
 
 def line(name):
     """重开列表页, 取这个服务那一行(时刻抹平)。"""
-    return next(AT.sub(" 时刻", x) for x in tap("ulk")[0].split("\n") if x.startswith(name))
+    return next(AT.sub(" 时刻", x.partition(" ")[2]) for x in tap("ulk")[0].split("\n") if x.partition(" ")[2].startswith(name))
 
 
 ROUTE["www.netflix.com"] = "us"
@@ -310,11 +310,18 @@ bot._wda_on = real_wda
 eq("关掉 WDA: 关着时测的结果还在", line("Claude"), "Claude: 支持 · JP(jp) 时刻")
 real_now = bot.time.strftime
 bot.time.strftime = lambda f, *a: "01-02" if f == "%m-%d" else real_now(f, *a)
-eq("隔天再看: 写日期, 不写时刻", re.sub(r"\d\d-\d\d$", "日期", tap("ulk")[0].split("\n")[1]), "ChatGPT: 支持 · JP(us) 日期")
+eq("隔天再看: 写日期, 不写时刻", re.sub(r"\d\d-\d\d$", "日期", tap("ulk")[0].split("\n")[1]), "🤖 ChatGPT: 支持 · JP(us) 日期")
 bot.time.strftime = real_now
 eq("没有对应应用的服务: 不给选出口按钮", [b["callback_data"] for r in tap("ulk:prime")[1]["inline_keyboard"] for b in r], ["ulk:prime", "ulk"])
 eq("去选出口的按钮都对得上应用", {s[3] for s in ut.SITES if s[3]} <= {a[0] for a in bot.APPS}, True)
-eq("只用文字, 不放图标", [t for t in (tap("ulk")[0], tap("ulk:all")[0], tap("ulk:netflix")[0]) if re.search("[\u2190-\u2191\u2600-\u27bf\U0001f000-\U0001faff]", t)], [])
+ICON = {s[0]: s[5] for s in ut.SITES}
+eq("图标: 每个服务一个, 互不相同, 都是普通表情", (len(set(ICON.values())), [k for k, v in ICON.items() if not re.fullmatch("[\u2600-\u27bf\u25b6\U0001f000-\U0001faff]\ufe0f?", v)]), (len(ut.SITES), []))
+text, kb = tap("ulk")
+eq("列表: 每行以自己的图标开头", [s[0] for s in ut.SITES if f"\n{s[5]} {s[1]}: " not in text], [])
+eq("按钮: 图标加名字, YouTube 写短名", [b["text"] for r in kb["inline_keyboard"] for b in r][1:1 + len(ut.SITES)],
+   [f"{ICON[s[0]]} {'YouTube' if s[0] == 'youtube' else s[1]}" for s in ut.SITES])
+eq("单个服务的页面: 标题带它的图标", tap("ulk:netflix")[0].startswith(ICON["netflix"] + " <b>Netflix</b>"), True)
+eq("分流管理里的按钮带图标", [b["text"] for r in bot._nav("rule")[1]["inline_keyboard"] for b in r if b.get("callback_data") == "ulk"], ["🔓 解锁测试"])
 ut.run = lambda js, live: (_ for _ in ()).throw(RuntimeError("s3cret"))
 before = dict(bot._unlock_last)
 text, _ = tap("ulk:all")

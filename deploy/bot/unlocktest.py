@@ -166,16 +166,17 @@ def _tiktok(port):
     return v, at
 
 
-# (键, 显示名, 拿哪个域名算它现在走哪个出口, 「按应用选出口」里对应的应用或空, 判断)
-SITES = (("chatgpt", "ChatGPT", "chatgpt.com", "openai", _chatgpt),
-         ("claude", "Claude", "claude.ai", "anthropic", _claude),
-         ("gemini", "Gemini", "gemini.google.com", "google-gemini", _gemini),
-         ("youtube", "YouTube Premium", "www.youtube.com", "youtube", _youtube),
-         ("netflix", "Netflix", "www.netflix.com", "netflix", _netflix),
-         ("disney", "Disney+", "www.disneyplus.com", "disney", _disney),
-         ("prime", "Prime Video", "www.primevideo.com", "", _prime),
-         ("spotify", "Spotify", "open.spotify.com", "spotify", _spotify),
-         ("tiktok", "TikTok", "www.tiktok.com", "tiktok", _tiktok))
+# (键, 显示名, 拿哪个域名算它现在走哪个出口, 「按应用选出口」里对应的应用或空, 判断, 图标)
+# 图标用普通表情: 公司标志是自定义表情, Bot 的主人没有 Telegram Premium 就显示不出来。
+SITES = (("chatgpt", "ChatGPT", "chatgpt.com", "openai", _chatgpt, "🤖"),
+         ("claude", "Claude", "claude.ai", "anthropic", _claude, "✴️"),
+         ("gemini", "Gemini", "gemini.google.com", "google-gemini", _gemini, "✨"),
+         ("youtube", "YouTube Premium", "www.youtube.com", "youtube", _youtube, "▶️"),
+         ("netflix", "Netflix", "www.netflix.com", "netflix", _netflix, "🎬"),
+         ("disney", "Disney+", "www.disneyplus.com", "disney", _disney, "🏰"),
+         ("prime", "Prime Video", "www.primevideo.com", "", _prime, "📦"),
+         ("spotify", "Spotify", "open.spotify.com", "spotify", _spotify, "🎧"),
+         ("tiktok", "TikTok", "www.tiktok.com", "tiktok", _tiktok, "🎵"))
 
 
 def _one(fn, port):
