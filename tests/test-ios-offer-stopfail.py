@@ -154,8 +154,12 @@ kill(){
 # ── 单元格用的受控直接子进程 ────────────────────────────────────────────
 _UP=""
 _u_spawn(){   # $1 = TERM 的 trap 表达式(''=忽略); 结果放进 _UP, 必须是本 shell 的直接子进程
-  ( trap "${1-}" TERM; exec 6>&-; while :; do sleep 0.2; done ) &
+  # 等它把 trap 设好再返回: 不等的话 TERM 可能先到, 「忽略 TERM」那一格就成了一发即死, 永远走不到 KILL
+  rm -f "$CH_DIR/ready"
+  ( trap "${1-}" TERM; : > "$CH_DIR/ready"; exec 6>&-; while :; do sleep 0.2; done ) &
   _UP=$!
+  local n=0
+  while [ ! -e "$CH_DIR/ready" ] && [ "$n" -lt 200 ]; do sleep 0.02; n=$((n+1)); done
 }
 _u_state(){ local l; read -r l < "/proc/$1/stat" 2>/dev/null || return 1; l="${l##*) }"; echo "${l%% *}"; }
 _u_wait_state(){ local n=0; while [ "$n" -lt 200 ]; do [ "$(_u_state "$1")" = "$2" ] && return 0; sleep 0.05; n=$((n+1)); done; return 1; }
