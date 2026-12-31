@@ -77,8 +77,10 @@ def code_only(text):
 
 # ═══ a) start_session: PDG_SERVER_IP 缺失必须 fail-closed ══════════════════
 print("── a) start_session 缺 PDG_SERVER_IP ──")
+import checks  # noqa: E402
 import linksess  # noqa: E402
 
+checks.SB = os.path.join(BOX, "no-such.json")            # 别读到跑测试这台机器自己的配置
 RUN = os.path.join(BOX, "run")
 os.makedirs(RUN, exist_ok=True)
 os.environ["PDG_PROBE81_RUNTIME_DIR"] = RUN
@@ -117,6 +119,26 @@ if okr:
     (ok if p["step1_url"].startswith("http://203.0.113.7:81/") else bad)(
         "  URL 用的是真地址(实得 %s)" % re.sub(r"t=[^&]+", "t=<token>", p["step1_url"]))
 linksess.clear_state()
+
+# 安装器只往 profile.env 写四项, 里面**没有** PDG_SERVER_IP; 网关 IP 在它渲染的分流配置里。
+# 真机上就是这么坏的: 全新安装之后手机链路测试一次也没能开始过。夹具照安装器的样子摆。
+_ins = io.open(str(ROOT / "install.sh"), encoding="utf-8").read()
+_keys = re.search(r"printf '((?:PDG_[A-Z_]+=%s\\n)+)'", _ins)
+(ok if _keys else bad)("前提: 找到了安装器写 profile.env 的那一行")
+(ok if _keys and "PDG_SERVER_IP" not in _keys.group(1) else bad)(
+    "前提: 安装器不往 profile.env 写 PDG_SERVER_IP(哪天写了, 这一格要改)")
+_tmpl = io.open(str(ROOT / "deploy/singbox/config.json.tmpl"), encoding="utf-8").read()
+checks.SB = os.path.join(BOX, "config.json")
+io.open(checks.SB, "w", encoding="utf-8").write(_tmpl.replace("__SERVER_IP__", "203.0.113.8"))
+okr, p = start_with(None)
+(ok if okr and p["step1_url"].startswith("http://203.0.113.8:81/probe?t=") else bad)(
+    "装完就能开始: 用的是分流配置里的网关 IP(实得 ok=%s %s)"
+    % (okr, re.sub(r"t=[^&]+", "t=<token>", str(p.get("step1_url") or p.get("error")))))
+okr, p = start_with("203.0.113.7")
+(ok if okr and p["step1_url"].startswith("http://203.0.113.7:81/") else bad)(
+    "profile.env 里手工写了的话, 以手工写的为准")
+linksess.clear_state()
+checks.SB = os.path.join(BOX, "no-such.json")
 
 # 源码形态: 不许再出现"拿占位符顶上"
 _src = io.open(str(ROOT / "deploy/bot/linksess.py"), encoding="utf-8").read()

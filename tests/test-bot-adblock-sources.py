@@ -308,6 +308,53 @@ for _l in reversed(_out.splitlines()):
 (ok if _parsed and "real.example.com" in str(_parsed.get("sources")) else
  bad)("吐出来的就是那份源文件的内容(实得 %r)" % (_parsed,))
 
+print()
+print("══ 11. 只用内置默认时没有可删的 ══")
+# 用户自己的列表是空的, 上面显示的那条是程序内置的 —— 出一个必然失败的删除按钮等于骗人。
+ONLY_DFT = '{"sources": ["https://anti-ad.net/domains.txt"], "defaults": ["https://anti-ad.net/domains.txt"]}'
+for _data, _why in (("adblock:srcdel", "进删除页"), ("adblock:srcdel:0", "点旧消息里的删除按钮")):
+    setup()
+    CLI_RESULT["out"] = ONLY_DFT
+    cb(_data)
+    (ok if "内置默认" in all_text() and "失败" not in all_text() else
+     bad)("%s: 说清楚用的是内置默认(实得 %r)" % (_why, all_text()[:60]))
+    (ok if EDITS and not [d for _, d in all_buttons() if d.startswith("adblock:srcdel")] else
+     bad)("%s: 不给删除按钮(实得 %r)" % (_why, all_buttons()))
+    (ok if not [c for c in SHELL if "del" in c] else bad)("%s: 不去调删除(实得 %r)" % (_why, SHELL))
+# 前提: 命令行在这种时候确实删不掉。哪天它改成删得掉了, 上面这个说法就得跟着改。
+_empty = os.path.join(_W, "none.txt")
+_r = _sp.run(["bash", "-c", "source %s; cmd_adblock source del https://anti-ad.net/domains.txt" % _closure],
+             capture_output=True, text=True, env=dict(os.environ, REPO_DIR=str(ROOT), ADB_SOURCES=_empty))
+(ok if _r.returncode == 1 and "不在列表里" in _r.stdout else
+ bad)("前提: 没有自己的列表时, 命令行删内置那条会失败(实得 rc=%s %r)" % (_r.returncode, _r.stdout[:80]))
+
+print()
+print("══ 12. 命令行的颜色码不露给用户 ══")
+_raw = _r.stdout                                             # 真命令行吐出来的那一行, 带颜色码
+(ok if "\x1b[" in _raw else bad)("前提: 命令行的输出真的带颜色码(实得 %r)" % _raw[:40])
+bot.run_bg = lambda chat, fn, *a, **k: fn()
+# 正好截在颜色码中间的那种长度也要干净: 先去码再截才行。
+_long = {n: "\x1b[1;32m" + "字" * (n - 9) + "\x1b[0m" for n in (300, 400, 500, 800)}   # 只留末尾 n 个字的话, 剩下「1;32m字…」
+bot._kernel_page_bg = lambda chat, mid, text="": EDITS.append((text, None))
+for _name, _go, _rcs in (("启用", lambda: cb("adblock:enable"), (0, 1)), ("停用", lambda: cb("adblock:disable"), (0, 1)),
+                         ("立即更新", lambda: cb("adblock:srcupd"), (0, 1)), ("状态", lambda: cb("adblock:status"), (0,)),
+                         ("查询域名", lambda: (cb("adblock:check"), txt("a.example")), (0, 2)),
+                         ("添加规则集", lambda: (cb("adblock:srcadd"), txt("https://x.example/l.txt")), (1,)),
+                         ("内核跟上游", lambda: cb("krn_follow"), (1,)), ("自动换核", lambda: cb("krn_auto_on"), (1,))):
+    for _rc in _rcs:
+        _bad = []
+        for _o in [_raw] + list(_long.values()):
+            setup()
+            CLI_RESULT.update(rc=_rc, out=_o)
+            _go()
+            _t = all_text()
+            if re.search(r"\x1b|\[0m|\dm", _t) or not re.search("不在列表里|字字", _t):
+                _bad.append(_t[-60:])
+        (ok if not _bad else bad)("%s(rc=%d): 正文在, 没有颜色码(实得 %r)" % (_name, _rc, _bad[:1]))
+CLI_RESULT["rc"] = 0
+if _orig_bg is not None:
+    bot.run_bg = _orig_bg
+
 print("-" * 62)
 print("test-bot-adblock-sources.py: 通过 %d, 失败 %d" % (PASS[0], FAIL[0]))
 sys.exit(1 if FAIL[0] else 0)

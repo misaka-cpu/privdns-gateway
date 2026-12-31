@@ -66,7 +66,8 @@ R_NO_INTERNAL_CIDR = "NO_INTERNAL_CIDR"
 R_NO_SERVER_IP = "NO_SERVER_IP"
 
 REASONS = (R_OK, R_NO_SESSION, R_SESSION_EXPIRED, R_TOKEN_REUSED, R_RATE_LIMITED,
-           R_TOKEN_INVALID, R_STATE_CORRUPT, R_STATE_UNWRITABLE, R_NO_INTERNAL_CIDR)
+           R_TOKEN_INVALID, R_STATE_CORRUPT, R_STATE_UNWRITABLE, R_NO_INTERNAL_CIDR,
+           R_NO_SERVER_IP)
 
 
 def _runtime_dir():
@@ -396,7 +397,16 @@ def _dot_domain():
 
 
 def _server_ip():
-    return _profile("PDG_SERVER_IP")
+    """网关地址。profile.env 里手工写了就用它; 安装器**不往那里写**这一项(它只是安装时的
+    环境变量), 所以没写时取已生成配置里的那一个 —— 与自检、报告读的是同一处。"""
+    ip = _profile("PDG_SERVER_IP")
+    if ip:
+        return ip
+    try:
+        import checks
+        return checks._server_ip() or ""
+    except Exception:  # noqa: BLE001
+        return ""
 
 
 def make_probe_domain():
@@ -470,9 +480,8 @@ def start_session():
     # `ip = _server_ip() or "<网关IP>"`: 拿字面占位符顶上, 界面看不出任何异常。
     ip = _server_ip()
     if not ip:
-        return False, {"error": "profile.env 里没有 PDG_SERVER_IP —— 拼不出手机要打开的"
-                               "那个地址。跑 sudo pdg detect-cidr, 或用 pdg 的 profile "
-                               "写入网关 IP 后重试。",
+        return False, {"error": "取不到网关 IP(profile.env 里没有 PDG_SERVER_IP, 分流配置里"
+                               "也没有)—— 拼不出手机要打开的那个地址",
                        "reason": R_NO_SERVER_IP}
 
     baseline = None

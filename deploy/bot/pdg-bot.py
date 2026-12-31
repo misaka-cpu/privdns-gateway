@@ -4943,6 +4943,11 @@ _LAN_FLAGS = {
 }
 
 
+def _nocolor(text):
+    """去掉命令行输出里的颜色码 —— Telegram 不认, 会露成乱码。要截断时先去再截, 免得截在码中间。"""
+    return re.sub(r"\x1b\[[0-9;]*m", "", text or "")
+
+
 def _lan(args, timeout=120):
     """跑 `pdg lan …`, 返回 (rc, 合并输出)。输出去掉颜色码 —— Telegram 里那些是乱码。"""
     try:
@@ -4951,7 +4956,7 @@ def _lan(args, timeout=120):
         out = (p.stdout or "") + (p.stderr or "")
     except Exception as e:  # noqa: BLE001
         return 1, "跑不起来: %s" % e
-    return p.returncode, re.sub(r"\x1b\[[0-9;]*m", "", out).strip()
+    return p.returncode, _nocolor(out).strip()
 
 
 def _lan_panels():
@@ -5090,6 +5095,13 @@ LINK_EXPIRED = "⌛ 本次测试已过期，请重新开始。"
 # 具体路径留在服务器端日志里(见 linktest_start), 那儿才有人能据此排查。
 LINK_UNWRITABLE = ("⛔ 无法保存本次测试状态，因此测试未启动。\n"
                    "请运行 sudo pdg doctor 检查网关状态。")
+# 没启动的原因不止"状态写不下去"一种 —— 按原因说, 不然用户会去查一个没坏的地方。
+LINK_NOT_STARTED = {
+    "NO_SERVER_IP": ("⛔ 取不到这台服务器的地址，因此测试未启动。\n"
+                     "请运行 sudo pdg doctor 检查网关状态。"),
+    "NO_INTERNAL_CIDR": ("⛔ 没有可用的内网卡段，因此测试未启动。\n"
+                         "请运行 sudo pdg detect-cidr 重新识别。"),
+}
 
 # 结果页的键盘。带 token 的 URL 按钮**只在等待中的那一屏**出现, 出结果/取消/过期后一律撤掉。
 LINK_BACK = {"inline_keyboard": [
@@ -5201,7 +5213,7 @@ def linktest_start(chat, mid):
         # 技术细节(含具体路径)只进服务器端日志: 那里有人能据此排查, 而且不含 token ——
         # payload 里带 token 原文的只有 step1_url, 失败时根本没有它。
         print("linktest: 会话未建立:", payload.get("error", ""), flush=True)
-        edit(chat, mid, LINK_UNWRITABLE, LINK_DONE_KB)
+        edit(chat, mid, LINK_NOT_STARTED.get(payload.get("reason"), LINK_UNWRITABLE), LINK_DONE_KB)
         return
     # token 原文**只**出现在这个一次性按钮的 url 里, 正文与 callback data 都不带它
     kb = {"inline_keyboard": [
@@ -5348,6 +5360,11 @@ def _adblock_sources():
     return ([], [])
 
 
+# 用的就是内置默认: 用户自己的列表是空的, 命令行那边删哪一条都会答"不在列表里"。
+ADBLOCK_SRC_NONE = ("现在用的就是内置默认，没有你自己加的规则集，不用删。\n\n"
+                    "想换成别的，点「➕ 添加规则集」；不想用去广告，在去广告菜单里点「🔴 停用」。")
+
+
 def _adblock_src_menu_kb():
     return {"inline_keyboard": [
         [{"text": "➕ 添加规则集", "callback_data": "adblock:srcadd"},
@@ -5401,8 +5418,10 @@ def _handle_cb_inner(chat, mid, data, uid=None):
         # 会话或 CLI 改过, 拿旧下标直接删等于删掉另一条。对不上就拒绝, 让用户重新进一次。
         if act.startswith("srcdel:"):
             state.pop(chat, None)
-            cur, _d = _adblock_sources()
+            cur, dft = _adblock_sources()
             raw = act.split(":", 1)[1]
+            if cur and cur == dft:
+                edit(chat, mid, ADBLOCK_SRC_NONE, ADBLOCK_SRC_BACK); return
             if not raw.isdigit() or int(raw) >= len(cur):
                 edit(chat, mid, "这个列表已失效(源列表变过了)，请重新进一次「删除规则集」。",
                      ADBLOCK_SRC_BACK); return
@@ -5426,7 +5445,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
             # 慢操作(要重编译, 可能重启 mosdns)—— 不能把 Bot 卡在这儿。
             def _task(act=act, chat=chat, mid=mid):
                 r = sh([PDG_CLI, "adblock", act])
-                out = ((r.stdout or "") + (r.stderr or "")).strip()[-500:] or "(没有输出)"
+                out = _nocolor((r.stdout or "") + (r.stderr or "")).strip()[-500:] or "(没有输出)"
                 edit(chat, mid, ("✅ 已%s。\n<pre>%s</pre>" if r.returncode == 0
                                  else "❌ %s失败：\n<pre>%s</pre>")
                      % ("启用" if act == "enable" else "停用", html.escape(out)), ADBLOCK_BACK)
@@ -5444,9 +5463,11 @@ def _handle_cb_inner(chat, mid, data, uid=None):
                  ADBLOCK_CANCEL); return
         if act == "srcdel":
             state.pop(chat, None)
-            cur, _d = _adblock_sources()
+            cur, dft = _adblock_sources()
             if not cur:
                 edit(chat, mid, "读不到当前源列表，未做任何改动。", ADBLOCK_SRC_BACK); return
+            if cur == dft:
+                edit(chat, mid, ADBLOCK_SRC_NONE, ADBLOCK_SRC_BACK); return
             rows = [[{"text": "➖ %s" % (u[:48] + ("…" if len(u) > 48 else "")),
                       "callback_data": "adblock:srcdel:%d" % i}] for i, u in enumerate(cur)]
             rows.append([{"text": "⬅️ 返回规则集", "callback_data": "adblock:src"}])
@@ -5460,7 +5481,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
             # 真下载 + 可能重启 mosdns, 是这一组里最慢的一步 —— 必须后台。
             def _upd(chat=chat, mid=mid):
                 r = sh([PDG_CLI, "adblock", "update"])
-                out = ((r.stdout or "") + (r.stderr or "")).strip()[-800:] or "(没有输出)"
+                out = _nocolor((r.stdout or "") + (r.stderr or "")).strip()[-800:] or "(没有输出)"
                 edit(chat, mid, ("✅ 规则表已更新。\n<pre>%s</pre>" if r.returncode == 0
                                  else "❌ 更新失败（继续用上一份可用的表）：\n<pre>%s</pre>")
                      % html.escape(out), ADBLOCK_SRC_BACK)
@@ -5468,7 +5489,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
             run_bg(chat, _upd); return
         if act == "status":
             r = sh([PDG_CLI, "adblock", "status"])
-            out = (r.stdout or "").strip() or "(读不到状态)"
+            out = _nocolor(r.stdout).strip() or "(读不到状态)"
             edit(chat, mid, "📊 <b>去广告状态</b>\n<pre>" + html.escape(out) + "</pre>", ADBLOCK_BACK); return
         kind = {"add": "add", "del": "del", "check": "check"}[act]
         _adblock_pending(chat, uid, kind)
@@ -5563,7 +5584,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
     if data == "krn_follow":
         r = sh([PDG_CLI, "kernel", "mode", "upstream"])
         _kernel_page_bg(chat, mid, "✅ 已改成跟上游(自动默认关)。" if r.returncode == 0
-                        else "❌ 改模式失败: " + _esc(((r.stdout or "") + (r.stderr or "")).strip()[-300:])); return
+                        else "❌ 改模式失败: " + _esc(_nocolor((r.stdout or "") + (r.stderr or "")).strip()[-300:])); return
     if data == "krn_pin":
         edit(chat, mid, ("📌 <b>改回跟发布</b>\n\n自动换核一并关闭。现在装着的若不是发布钉值, "
                          "会在后台换回钉死版; 换核时代理会断几秒。结果会单独发一条消息。"),
@@ -5579,7 +5600,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
         _kernel_page_bg(chat, mid, ("✅ 自动换核已" + ("打开: 上游稳定版发布满 3 天后由每日定时任务换上并通知。"
                                                        if data == "krn_auto_on" else "关闭。"))
                         if r.returncode == 0
-                        else "❌ 设置失败: " + _esc(((r.stdout or "") + (r.stderr or "")).strip()[-300:])); return
+                        else "❌ 设置失败: " + _esc(_nocolor((r.stdout or "") + (r.stderr or "")).strip()[-300:])); return
     if data == "plat":
         text, kb = platform_page(); edit(chat, mid, text, kb); return
     if data in ("plat_ios", "plat_android"):
@@ -5969,6 +5990,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
             edit(chat, mid, "❌ 开启失败: " + res, OPS_BACK)
         return
     if data == "panel:off":
+        edit(chat, mid, "⏳ 正在关闭…", OPS_BACK)
         ok, msg = _panel_close(chat)
         edit(chat, mid, msg if ok else ("❌ " + msg), OPS_BACK); return
     if data == "restart":
@@ -6088,6 +6110,7 @@ def handle_text(chat, text, mid=None, uid=None):
                 ok, msg = set_dot_domain(parts[1]); send_plain(chat, msg if ok else ("❌ " + msg)); return
             state[chat] = "set_dot"; send(chat, f"发自定义 DoT 域名(A 记录先指向本机 {_server_ip()})。/cancel 取消。", BACK); return
         if cmd == "/restart":
+            send_plain(chat, "⏳ 正在重启…")
             ok, _ = apply_sb(lambda c: None); sh(["systemctl", "restart", "mosdns"]); send_plain(chat, "✅ 已重启" if ok else "重启失败"); return
         if cmd == "/update":
             send_plain(chat, "更新中…"); r = sh(["/bin/bash", UPDATE_SCRIPT]); n, rs_failed = refresh_rulesets()
@@ -6108,11 +6131,11 @@ def handle_text(chat, text, mid=None, uid=None):
             send_plain(chat, "这个输入不是你发起的，已忽略。"); return
         if kind == "check":
             r = sh([PDG_CLI, "adblock", "check", text])
-            out = (r.stdout or "").strip() or "(没有输出)"
+            out = _nocolor(r.stdout).strip() or "(没有输出)"
             send(chat, "🔎 <pre>" + html.escape(out) + "</pre>", ADBLOCK_BACK); return
         if kind == "srcadd":
             r = sh([PDG_CLI, "adblock", "source", "add", text.strip()])
-            out = ((r.stdout or "") + (r.stderr or "")).strip()[-400:]
+            out = _nocolor((r.stdout or "") + (r.stderr or "")).strip()[-400:]
             if r.returncode == 0:
                 send(chat, "✅ 已添加规则集。\n点「🔄 立即更新」才会真正下载并生效。",
                      ADBLOCK_SRC_BACK)
@@ -6143,6 +6166,7 @@ def handle_text(chat, text, mid=None, uid=None):
                 send_plain(chat, "解析失败: 链接格式不支持或有误(内容已隐去,可重发正确链接)")
                 return
             tag = ob.get("tag")
+            send_plain(chat, "⏳ 正在设置…")
             def mod(c):
                 c["outbounds"] = [o for o in c["outbounds"] if o.get("tag") != ob["tag"]]
                 c["outbounds"].append(ob)
@@ -6165,20 +6189,27 @@ def handle_text(chat, text, mid=None, uid=None):
         p = text.split()
         if len(p) < 3:
             send_plain(chat, "格式: 组名 出口1 出口2 …(至少2个出口)"); return
+        send_plain(chat, "⏳ 正在设置…")
         ok, msg = add_group(p[0], p[1:]); send_plain(chat, msg if ok else ("❌ " + msg)); return
     if act == "order_exit":
+        send_plain(chat, "⏳ 正在设置…")
         ok, msg = reorder_exits(text.replace(",", " ").split()); send_plain(chat, msg if ok else ("❌ " + msg)); return
     if act.startswith("edit_grp:"):
+        send_plain(chat, "⏳ 正在设置…")
         ok, msg = add_group(act.split(":", 1)[1], text.replace(",", " ").split())
         send_plain(chat, msg if ok else ("❌ " + msg)); return
     if act.startswith("rename_exit:"):
+        send_plain(chat, "⏳ 正在设置…")
         ok, msg = rename_exit(act.split(":", 1)[1], text)
         send_plain(chat, msg if ok else ("❌ " + msg)); return
     if act == "add_rule":
         p = text.split()
-        send_plain(chat, "格式: 域名 出口" if len(p) != 2 else (lambda r: ("✅ " if r[0] else "") + r[1])(add_rule(p[0], p[1])))
-        return
+        if len(p) != 2:
+            send_plain(chat, "格式: 域名 出口"); return
+        send_plain(chat, "⏳ 正在设置…")
+        ok, msg = add_rule(p[0], p[1]); send_plain(chat, ("✅ " if ok else "") + msg); return
     if act == "del_rule":
+        send_plain(chat, "⏳ 正在设置…")
         ok, msg = del_rule(text); send_plain(chat, ("✅ " if ok else "") + msg); return
     if act == "test_dom":
         send_plain(chat, test_domain(text)); return

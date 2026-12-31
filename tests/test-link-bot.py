@@ -658,6 +658,28 @@ try:
 finally:
     os.environ["PDG_PROBE81_RUNTIME_DIR"] = _saved_rt
 
+# ═══ 18. 别的原因开始不了: 按原因说, 不说成"状态写不下去" ════════════════════
+print()
+print("══ 18. 缺网关 IP / 缺内网卡段 ══")
+import checks  # noqa: E402
+_sb, checks.SB = checks.SB, os.path.join(ROOTFS, "no-such.json")
+for _prof, _reason, _say, _next in (
+        ("PDG_INTERNAL_CIDR=127.0.0.0/8\n", S.R_NO_SERVER_IP, "取不到这台服务器的地址", "sudo pdg doctor"),
+        ("PDG_SERVER_IP=127.0.0.1\n", S.R_NO_INTERNAL_CIDR, "没有可用的内网卡段", "sudo pdg detect-cidr")):
+    S.clear_state()
+    setup()
+    open(PROFILE, "w").write(_prof)                      # 放在 setup() 之后: 它会把 profile 摆回好的
+    _okk, _pl = S.start_session()
+    (ok if not _okk and _pl.get("reason") == _reason and _reason in S.REASONS else bad)(
+        "前提成立: reason 是 %s(实得 %s)" % (_reason, _pl.get("reason")))
+    EDITS.clear()
+    bot.handle_cb(1, 2, "linktest:start")
+    body = all_text()
+    (ok if _say in body and _next in body and "无法保存" not in body else bad)(
+        "%s: 说的是这个原因, 也给了对的下一步(实得 %s)" % (_reason, body[:60]))
+    (ok if EDITS and not kb_urls(EDITS[-1][1]) else bad)("%s: 没有发出测试链接" % _reason)
+checks.SB = _sb
+
 print("──────────────────────────────────────────────")
 print("通过 %d, 失败 %d" % (PASS[0], FAIL[0]))
 shutil.rmtree(ROOTFS, ignore_errors=True)

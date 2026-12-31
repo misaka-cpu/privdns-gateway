@@ -192,6 +192,42 @@ for data in ("fin:jp", "delx:us", "tgx:jp", "ero:0:jp", "tfo:on", "delrs:x", "re
     bot.handle_cb(1, 7, data, 1)
     eq(f"{data.split(':')[0]}: 动手时已经说了正在做, 做完换成结果", ([w[:4] for w in WHILE], "正在" in SCREEN[7][0]), (["⏳ 正在"], False))
 
+with contextlib.suppress(AttributeError):
+    bot._panel_close = during
+SCREEN[7] = ("上一页", [], KEY)
+WHILE.clear()
+bot.handle_cb(1, 7, "panel:off", 1)
+eq("panel:off: 动手时已经说了正在做, 做完换成结果", ([w[:4] for w in WHILE], SCREEN[7][0]), (["⏳ 正在"], "好了"))
+
+# 打字的那几样另发消息: 动手的那一刻, 最后发出去的一条得是「正在…」。
+said = lambda: [p["text"] for m, p, _ in SEEN if m == "sendMessage"]
+
+
+def typing(*a, **k):
+    WHILE.append(said()[-1:])
+    return True, "好了"
+
+
+bot.add_rule = bot.del_rule = bot.add_group = bot.reorder_exits = bot.rename_exit = bot.apply_sb = typing
+bot.delete_credential_async = lambda *a: None
+LINK = "ss://YWVzLTEyOC1nY206cHc=@192.0.2.9:8388#new"
+for act, text in (("add_rule", "a.example jp"), ("del_rule", "a.example"), ("add_group", "g a b"), ("edit_grp:g", "a b"),
+                  ("order_exit", "a b"), ("rename_exit:a", "b"), ("add_exit", LINK), ("", "/restart")):
+    SEEN.clear()
+    WHILE.clear()
+    bot.state[1] = act
+    bot.handle_text(1, text, 3, 1)
+    wait(lambda: len(said()) >= 2)
+    eq(f"{act or text}: 动手时已经说了正在做, 随后出结果", ([w[0][:4] for w in WHILE if w], len(said()), "正在" in said()[-1]), (["⏳ 正在"], 2, False))
+for act, text in (("add_rule", "只有域名"), ("add_group", "g a"), ("add_exit", "ss://坏的")):
+    SEEN.clear()
+    WHILE.clear()
+    bot.state[1] = act
+    bot.handle_text(1, text, 3, 1)
+    wait(said)
+    time.sleep(0.1)
+    eq(f"{act}: 格式不对时直接说, 不先说正在做", (WHILE, len(said()), "正在" in said()[0]), ([], 1, False))
+
 # ══ 4. 时刻按北京时间 ═════════════════════════════════════════════════════════
 real_time = time.time
 got = []

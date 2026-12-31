@@ -123,6 +123,11 @@ python3 -c "import json,sys; json.load(open('/etc/sing-box/config.json'))" \
   && ok "渲染出的 sing-box 配置是合法 JSON" || bad "config.json 不合法"
 grep -q '__[A-Z_]*__' /etc/mosdns/config.yaml /etc/nftables.conf \
   && bad "渲染后仍残留占位符" || ok "模板占位符全部渲染完毕"
+# 手机链路测试要拿网关 IP 拼链接, 而安装器不往 profile.env 写这一项 —— 装完就得能开始。
+mkdir -p "$E2E_TMP/link"                                  # 真机上这个目录由 pdg-probe81 的服务建
+_lt="$(PDG_PROBE81_RUNTIME_DIR="$E2E_TMP/link" pdg link session start 2>&1 | sed 's/t=[A-Za-z0-9_-]*/t=<token>/')"
+grep -qF 'http://203.0.113.1:81/probe?t=<token>' <<<"$_lt" \
+  && ok "装完就能开始手机链路测试(链接用的是网关 IP)" || bad "手机链路测试开始不了: $(head -2 <<<"$_lt")"
 
 # ══ 1b. 交互全新装: 无输入(EOF/无 tty)也要装完, 不因 set -e 挂在半路(issue #2)═════════
 # 回归点: ① 平台探测 `_ep="$(cat …platform)"` 在全新装(文件不存在)时 cat 返 1 → set -e 致命赋值
