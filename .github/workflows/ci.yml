@@ -1312,9 +1312,13 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-app-exit.py
 
-      - name: "解锁测试 (认不出就说不准/结果来自对应出口/临时内核不留痕/页面只用文字)"
+      - name: "解锁测试 (认不出就说不准/结果来自对应出口/临时内核不留痕/每家一个图标)"
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-unlock-test.py
+
+      - name: "Bot 里看连接与实时日志(真内核)"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: python3 tests/test-live-conn.py
 
       - name: "紧急默认出口 (只改 route.final/三目标同事务/原值不被覆盖/stale 拒绝)"
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}

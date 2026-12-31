@@ -126,6 +126,7 @@ Telegram 给 bot 发 `/start`,出现主菜单:
   > **bot 能直接粘**:`ss:// / vmess:// / trojan:// / vless://(含 reality)/ hysteria2:// / tuic:// / anytls:// / socks5:// / http://`,以及 Surge 的 `名字 = ss, …` 行。其它(shadowtls / ssh / wireguard 等)手写 `/etc/sing-box/config.json`。
 - **📑 分流管理**:「📱 按应用选出口」给常用应用各选一个出口;「🔓 解锁测试」看 ChatGPT、Netflix 这些服务在哪个出口能用;也可以把域名或规则集指到某个出口;不指的默认走「其余国际」的默认出口。
 - **🚦 测出口**:看各出口的延迟、是否可用。
+- **📈 流量**:看各出口用了多少;「🔌 现在连着什么」列出正在连的网站和各自走的出口,也能断开;「📜 实时日志」听 30 秒新建的连接。只看得到经过网关的连接。
 
 <table align="center">
   <tr>

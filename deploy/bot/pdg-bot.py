@@ -11,7 +11,7 @@ UI 原地编辑消息(editMessageText), 不刷屏。改 sing-box 前备份, chec
 注: 模块可被 import (供定时任务调用 refresh_rulesets), 此时无需 token。
 """
 from __future__ import annotations
-import base64, contextlib, fcntl, hashlib, html, http.client, io, json, os, re, shutil, signal, socket, subprocess, sys, syslog, tarfile, tempfile, threading, time, uuid
+import base64, contextlib, datetime, fcntl, hashlib, html, http.client, io, json, os, re, shutil, signal, socket, subprocess, sys, syslog, tarfile, tempfile, threading, time, uuid
 import concurrent.futures
 import urllib.parse, urllib.request, urllib.error
 from collections import Counter
@@ -672,6 +672,13 @@ def clash_get(path):
         req.add_header("Authorization", "Bearer " + sec)
     with urllib.request.urlopen(req, timeout=12) as r:
         return json.load(r)
+
+def clash_del(path):
+    req = urllib.request.Request(CLASH + path, method="DELETE")
+    sec = _clash_secret()
+    if sec:
+        req.add_header("Authorization", "Bearer " + sec)
+    urllib.request.urlopen(req, timeout=12).close()
 
 def clash_up():
     try:
@@ -2528,6 +2535,266 @@ def traffic_text():
     parts.append("📊 <b>总用量(vnstat·网卡真实)</b>\n" + v if v
                  else "📊 总用量: vnstat 暂无数据")
     return "\n\n".join(parts)
+
+# ── 现在连着什么 / 实时日志(都是现问本机的内核: 不落盘, 不改配置) ──
+TRAFFIC_KB = {"inline_keyboard": [[{"text": "🔌 现在连着什么", "callback_data": "conn"},
+                                   {"text": "📜 实时日志", "callback_data": "klog"}]] + _back_rows(BACK)}
+LIVE_BACK = {"inline_keyboard": [[{"text": "⬅️ 返回流量", "callback_data": "traffic"}],
+                                 [{"text": "🏠 主菜单", "callback_data": "menu"}]]}
+CONN_SHOW = 12                   # 一页最多列几个网站 / 几条连接
+KLOG_SECS, KLOG_EVERY, KLOG_SHOW = 30, 5, 15
+LIVE_HIDE = 600                  # 页面上有网站名: 这么久没人再点, 就把正文收起来
+_SLD = {"com", "co", "net", "org", "gov", "edu", "ac", "ne", "or", "go"}
+_RULE_KIND = {"Domain": "单独的域名", "DomainSuffix": "单独的域名", "DomainKeyword": "单独的域名",
+              "DomainRegex": "单独的域名", "Match": "默认出口", "IPCIDR": "单独的网段"}
+
+
+def _site(host):
+    """同一个网站的各个域名合成一行: 取最后两段, co.jp 这类后缀取三段。IP 原样。"""
+    p = host.lower().rstrip(".").split(".")
+    if ":" in host or p[-1].isdigit() or len(p) < 3:
+        return ".".join(p)
+    return ".".join(p[-3:] if len(p[-1]) == 2 and p[-2] in _SLD else p[-2:])
+
+
+def _live_names():
+    """(直出的显示名, {规则集: 显示名})。内核里直出一律叫 DIRECT, 页面上写回出口名。"""
+    direct = [o["tag"] for o in load()["outbounds"] if o.get("type") == "direct"]
+    names = {k: v.get("label") or k for k, v in _rs_meta().items()}
+    names.update({k: next(a[1] for a in APPS if a[0] == v) for k, v in _APP_RS.items()})
+    return direct[0] if len(direct) == 1 else "直出", names
+
+
+def _live_via(chain, direct):
+    """chain: 组在前、节点在后。写成 组(节点); 只有节点就写节点。"""
+    n = [{"DIRECT": direct, "REJECT": "拦下"}.get(x, x) for x in chain] or ["?"]
+    return n[0] if len(n) == 1 else f"{n[0]}({n[-1]})"
+
+
+def _live_rule(kind, payload, names):
+    return names.get(payload, payload) if kind == "RuleSet" else _RULE_KIND.get(kind, kind or "默认出口")
+
+
+def _live_hide_later(chat, mid):
+    """用户看完直接关掉聊天的话, 网站名会一直留在记录里。到点没人再点过这条消息, 就收起来。"""
+    ver = _intent_now(chat, mid)[0]
+
+    def go():
+        if _intent_now(chat, mid)[0] == ver:
+            edit_only(chat, mid, "内容已经收起。要看就再点一次。", TRAFFIC_KB)
+    t = threading.Timer(LIVE_HIDE, go)
+    t.daemon = True
+    t.start()
+
+
+def _conn_groups():
+    """[((网站, 去向), [连接…])], 刚连上的在前。"""
+    direct, _ = _live_names()
+    g = {}
+    for x in clash_get("/connections").get("connections") or []:
+        m = x.get("metadata") or {}
+        site = "Telegram" if m.get("inboundName") == TG_INBOUND else _site(m.get("host") or m.get("destinationIP") or "?")
+        g.setdefault((site, _live_via((x.get("chains") or [])[::-1], direct)), []).append(x)
+    for v in g.values():
+        v.sort(key=lambda x: x.get("start") or "", reverse=True)
+    return sorted(g.items(), key=lambda kv: kv[1][0].get("start") or "", reverse=True)
+
+
+def _conn_key(k):
+    """按钮里放不下长域名, 放摘要; 点的那一刻重新对现在的连接, 对不上就说没有了。"""
+    return hashlib.sha256("|".join(k).encode()).hexdigest()[:12]
+
+
+def _conn_down(v):
+    return f"↓{_fmt_bytes(sum(x.get('download') or 0 for x in v))}"
+
+
+def _conn_age(start):
+    try:                                             # 小数秒的位数不固定, 去掉再解析
+        s = time.time() - datetime.datetime.fromisoformat(re.sub(r"\.\d+", "", start).replace("Z", "+00:00")).timestamp()
+    except (TypeError, ValueError):
+        return ""
+    return f"{int(s)} 秒" if s < 60 else f"{int(s / 60)} 分钟" if s < 3600 else f"{s / 3600:.0f} 小时"
+
+
+def _conn_home(head=""):
+    gs = _conn_groups()
+    lines = [f"{html.escape(s)} → {html.escape(via)} · {len(v)} 条 · {_conn_down(v)}" for (s, via), v in gs[:CONN_SHOW]]
+    if len(gs) > CONN_SHOW:
+        lines.append(f"……还有 {len(gs) - CONN_SHOW} 个没列出")
+    seen = Counter(k[0] for k, _ in gs)              # 同一个网站走两个出口时, 按钮上也写出口
+    btns = [{"text": (k[0] if seen[k[0]] == 1 else f"{k[0]} · {k[1]}")[:40], "callback_data": "conn:s:" + _conn_key(k)}
+            for k, _ in gs[:CONN_SHOW]]
+    rows = [[{"text": "🔄 刷新", "callback_data": "conn"}] + ([{"text": "全部断开", "callback_data": "conn:all"}] if gs else [])]
+    rows += [btns[i:i + 2] for i in range(0, len(btns), 2)] + _back_rows(LIVE_BACK)
+    return (head + "🔌 <b>现在连着什么</b>\n" + ("\n".join(lines) or "现在没有经过网关的连接。")
+            + "\n\n刚连上的在前。点名字看每一条, 也能断开。\n手机直连的国内网站不经过网关, 不在这里。", {"inline_keyboard": rows})
+
+
+def _conn_site(key, head=""):
+    hit = next(((k, v) for k, v in _conn_groups() if _conn_key(k) == key), None)
+    if not hit:
+        return _conn_home(head or "它现在没有连接了。\n\n")
+    (site, via), v = hit
+    names = _live_names()[1]
+    lines, cut = [], []
+    for i, x in enumerate(v[:CONN_SHOW], 1):
+        m = x.get("metadata") or {}
+        rule = "" if site == "Telegram" else f" · {_live_rule(x.get('rule'), x.get('rulePayload'), names)}"
+        lines.append(f"{i}. {html.escape((m.get('host') or m.get('destinationIP') or '?') + rule)} · {_conn_age(x.get('start'))} · {_conn_down([x])}")
+        cut.append({"text": f"断开 {i}", "callback_data": "conn:x:" + x["id"]})
+    if len(v) > CONN_SHOW:
+        lines.append(f"……还有 {len(v) - CONN_SHOW} 条没列出")
+    rows = [[{"text": f"断开这 {len(v)} 条", "callback_data": "conn:k:" + key}, {"text": "🔄 刷新", "callback_data": "conn:s:" + key}]]
+    rows += [cut[i:i + 4] for i in range(0, len(cut), 4)] if len(v) > 1 else []
+    rows += [[{"text": "⬅️ 返回列表", "callback_data": "conn"}]] + _back_rows(LIVE_BACK)[1:]
+    return (head + f"<b>{html.escape(site)}</b> → {html.escape(via)}\n" + "\n".join(lines)
+            + "\n\n断开后 App 一般会自己重连, 走那时候该走的出口。", {"inline_keyboard": rows})
+
+
+def conn_page(act=""):
+    """act: "" 列表; s:键 一个网站; x:连接号 断一条; k:键 断一个网站; all / all! 全部断开的确认与执行。"""
+    try:
+        op, _, arg = act.partition(":")
+        if op == "s":
+            return _conn_site(arg)
+        if op == "x":
+            hit = next((k for k, v in _conn_groups() if any(x["id"] == arg for x in v)), None)
+            if hit:
+                clash_del("/connections/" + urllib.parse.quote(arg, safe=""))
+            return _conn_site(_conn_key(hit) if hit else "", "✅ 断开了 1 条。\n\n" if hit else "这一条已经没有了。\n\n")
+        if op == "k":
+            k, v = next(((k, v) for k, v in _conn_groups() if _conn_key(k) == arg), (None, []))
+            for x in v:
+                clash_del("/connections/" + urllib.parse.quote(x["id"], safe=""))
+            return _conn_home(f"✅ 断开了 {html.escape(k[0])} 的 {len(v)} 条。\n\n" if k else "它现在没有连接了。\n\n")
+        if op == "all":
+            n = sum(len(v) for _, v in _conn_groups())
+            return (f"现在有 {n} 条连接, 全部断开?\nApp 一般会自己重连; 正在下载、看视频、通话的会中断一下。",
+                    {"inline_keyboard": [[{"text": "全部断开", "callback_data": "conn:all!"}, {"text": "不断了", "callback_data": "conn"}]]
+                     + _back_rows(LIVE_BACK)[1:]})
+        if op == "all!":
+            n = sum(len(v) for _, v in _conn_groups())
+            clash_del("/connections")
+            return _conn_home(f"✅ 断开了 {n} 条。\n\n")
+        return _conn_home()
+    except Exception as e:  # noqa: BLE001           # 不打印异常正文
+        return f"问不到内核({type(e).__name__}): 它可能没在运行, 或正在重启。先点「自检」看看。", LIVE_BACK
+
+
+_KLOG_OK = re.compile(r"^\[(?:TCP|UDP)\] .+? --> (\S+) (?:match (\w+)(?:\((.*)\))? |doesn't match any rule )?using (.+)$")
+_KLOG_BAD = re.compile(r"^\[(?:TCP|UDP)\] dial (.+?)(?: \(match (\w+)/(.*?)\))? \S+(?:\(.*?\))? --> (\S+) error: (.*)$")
+# 失败的原文里有节点的地址, 不能发到聊天里: 只认得出的原因写成人话, 认不出的只说「其它错误」
+_KLOG_WHY = (("refused", "连接被拒"), ("timeout", "超时"), ("deadline exceeded", "超时"), ("find ip", "域名解析失败"),
+             ("resolve", "域名解析失败"), ("reset", "被对方断开"), ("EOF", "被对方断开"), ("unreachable", "网络不通"), ("no route", "网络不通"))
+_klog_run = {}                   # chat → 正在听的那一次; 换了就让上一次自己停
+
+
+def _klog_add(buf, line, at, direct, names):
+    """内核的一行 → 记进 buf。重试会把同一句刷很多遍, 同样的合成一行计数。"""
+    try:
+        s = json.loads(line)["payload"]
+        ok, bad = _KLOG_OK.match(s), _KLOG_BAD.match(s)
+    except (ValueError, KeyError, TypeError):    # 不是内核的日志行
+        return
+    if not (ok or bad):
+        return
+    if ok:
+        dst, kind, payload, via = ok.groups()
+        why = ""
+    else:
+        via, kind, payload, dst, err = bad.groups()
+        why = next((t for k, t in _KLOG_WHY if k in err), "其它错误")
+    g = re.match(r"^(.*)\[(.*)\]$", via)
+    via = _live_via([g.group(1), g.group(2)] if ok and g else [via], direct)
+    host = "Telegram" if kind == "InName" else dst.rpartition(":")[0].strip("[]")
+    k = (host, via, "" if kind == "InName" else _live_rule(kind, payload, names), why)
+    n = buf.pop(k, (0, 0))[1]
+    buf[k] = (at, n + 1)                             # 重新放到最后: 最新的在下面
+    while len(buf) > 200:
+        buf.pop(next(iter(buf)))
+
+
+def _klog_page(buf, left=None):
+    lines = []
+    for (host, via, rule, why), (at, n) in list(buf.items())[-KLOG_SHOW:]:
+        lines.append(f"{at} {'❌ ' if why else ''}{html.escape(host)} → {html.escape(via)}" + (f" · {html.escape(rule)}" if rule else "")
+                     + (f" · {why}" if why else "") + (f" ×{n}" if n > 1 else ""))
+    if len(buf) > KLOG_SHOW:
+        lines.insert(0, f"……前面还有 {len(buf) - KLOG_SHOW} 种没列出")
+    body = "\n".join(lines) or ("还没听到新的连接, 打开手机上的 App 试试。" if left is not None else "没有听到新的连接。")
+    first = {"text": "⏹ 停", "callback_data": "klog:stop"} if left is not None else {"text": f"再听 {KLOG_SECS} 秒", "callback_data": "klog"}
+    return (f"📜 <b>实时日志</b> · {f'还听 {left} 秒' if left is not None else '停了'}\n" + body
+            + "\n\n只有新建的连接会出现; 已经连着的看「现在连着什么」。", {"inline_keyboard": [[first]] + _back_rows(LIVE_BACK)})
+
+
+def _klog_open():
+    """内核的日志是一条不会结束的回应。用 HTTP/1.0 收: 不分块, 一行一条, 随时能停。"""
+    u = urllib.parse.urlsplit(CLASH); sec = _clash_secret()
+    s = socket.create_connection((u.hostname, u.port), timeout=5)
+    s.sendall(("GET /logs?level=info HTTP/1.0\r\nHost: " + u.netloc + "\r\n"
+               + (f"Authorization: Bearer {sec}\r\n" if sec else "") + "\r\n").encode())
+    return s
+
+
+def _klog_watch(chat, mid, ver, me):
+    """听 KLOG_SECS 秒, 每 KLOG_EVERY 秒改一次消息。用户点了别的就停, 不把日志盖到他正看的页面上。"""
+    def mine():
+        return _klog_run.get(chat) is me and _intent_now(chat, mid)[0] == ver
+
+    def show(page):
+        if mine():
+            edit_only(chat, mid, *page)
+            if _intent_now(chat, mid)[0] != ver:     # 改的途中用户点了别的: 把他那页补回来
+                _upd_repaint(chat, mid, time.monotonic() + 20)
+    end = time.monotonic() + KLOG_SECS
+    nxt = time.monotonic() + KLOG_EVERY
+    try:
+        direct, names = _live_names()
+        with contextlib.closing(_klog_open()) as s:
+            part, head = b"", True
+            while mine() and time.monotonic() < end:
+                s.settimeout(max(0.05, min(1, end - time.monotonic())))
+                try:
+                    d = s.recv(65536)
+                    if not d:
+                        raise ConnectionError("closed")
+                except socket.timeout:       # 3.9 上它还不是 TimeoutError
+                    d = b""
+                part += d
+                if head and b"\r\n\r\n" in part:
+                    if b" 200 " not in part[:part.index(b"\r\n")]:
+                        raise ConnectionError("refused")
+                    part, head = part.split(b"\r\n\r\n", 1)[1], False
+                if not head:
+                    *full, part = part.split(b"\n")
+                    for x in full:
+                        _klog_add(me["buf"], x, time.strftime("%H:%M:%S"), direct, names)
+                if time.monotonic() >= nxt and time.monotonic() < end - 1:
+                    nxt += KLOG_EVERY
+                    show(_klog_page(me["buf"], int(end - time.monotonic())))
+        show(_klog_page(me["buf"]))
+    except Exception as e:  # noqa: BLE001           # 不打印异常正文
+        text, kb = _klog_page(me["buf"])
+        show((f"和内核的连接断了({type(e).__name__}), 它可能没在运行或正在重启。\n\n" + text, kb))
+    finally:
+        if _klog_run.get(chat) is me:
+            _klog_run.pop(chat, None)
+
+
+def klog_start(chat, mid):
+    me = {"buf": {}}
+    _klog_run[chat] = me
+    edit(chat, mid, *_klog_page(me["buf"], KLOG_SECS))
+    _live_hide_later(chat, mid)
+    _EXEC.submit(_klog_watch, chat, mid, _intent_now(chat, mid)[0], me)
+
+
+def klog_stop(chat, mid):
+    me = _klog_run.pop(chat, None) or {"buf": {}}
+    edit(chat, mid, *_klog_page(me["buf"]))
+    _live_hide_later(chat, mid)
+
 
 def doctor_text():
     """跑共用检查库(checks.ALL), 和 `pdg doctor` 同一套, 在手机上一键自检。"""
@@ -5307,7 +5574,13 @@ def _handle_cb_inner(chat, mid, data, uid=None):
                          % PLAT_NAME[target]) if ok
              else "❌ 启动平台切换失败, 请在终端跑 sudo pdg platform %s。" % target, PLAT_BACK); return
     if data == "traffic":
-        edit(chat, mid, traffic_text(), BACK); return
+        edit(chat, mid, traffic_text(), TRAFFIC_KB); return
+    if data == "conn" or data.startswith("conn:"):
+        edit(chat, mid, *conn_page(data[5:])); _live_hide_later(chat, mid); return
+    if data == "klog":
+        klog_start(chat, mid); return
+    if data == "klog:stop":
+        klog_stop(chat, mid); return
     if data == "lan_list":
         edit(chat, mid, lan_list_text(), LAN_BACK); return
     if data == "lan_open":
@@ -5736,7 +6009,7 @@ def handle_text(chat, text, mid=None, uid=None):
         if cmd == "/doctor":
             send_plain(chat, "🩺 自检中…"); send(chat, doctor_text(), BACK); return
         if cmd == "/traffic":
-            send(chat, traffic_text(), BACK); return
+            send(chat, traffic_text(), TRAFFIC_KB); return
         if cmd == "/exits":
             send(chat, exits_text(), BACK); return
         if cmd == "/rules":
