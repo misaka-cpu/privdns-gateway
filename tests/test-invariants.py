@@ -85,8 +85,8 @@ if not missing:
     ok("快照含全部 %d 个必需顶层字段" % len(need))
 else:
     bad("缺字段: %s" % "、".join(missing))
-if snap["manifest"]["count"] == 37 and len(snap["static_files"]) == 37:   # +1: pdg-adblock.sh, 再 +1: pdg-lan.sh, 再 +1: pdg-rescue.sh, 再 +1: pdg-ios.sh, 再 +1: pdg-kernel.sh(建议 4 拆出的段; ios 段两个平台都装)
-    ok("Android 平台记录 37 项静态成员(数量漂移会直接失败)")
+if snap["manifest"]["count"] == 38 and len(snap["static_files"]) == 38:   # +1: pdg-adblock.sh, 再 +1: pdg-lan.sh, 再 +1: pdg-rescue.sh, 再 +1: pdg-ios.sh, 再 +1: pdg-kernel.sh(建议 4 拆出的段; ios 段两个平台都装), 再 +1: unlocktest.py
+    ok("Android 平台记录 38 项静态成员(数量漂移会直接失败)")
 else:
     bad("成员数不对: manifest=%d static=%d"
         % (snap["manifest"]["count"], len(snap["static_files"])))

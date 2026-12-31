@@ -427,7 +427,7 @@ def _nav(key):
              {"text": "✏️ 改名", "callback_data": "ren_exit"}],
             [{"text": "🔀 新建故障组", "callback_data": "add_grp"}, {"text": "✏️ 改故障组", "callback_data": "edit_grp"}]]),
         "rule": ("📑 <b>分流管理</b> — 选一项:", [
-            [{"text": "📱 按应用选出口", "callback_data": "appx"}],
+            [{"text": "📱 按应用选出口", "callback_data": "appx"}, {"text": "解锁测试", "callback_data": "ulk"}],
             [{"text": "📋 规则", "callback_data": "rules"}, {"text": "➕ 加规则", "callback_data": "add_rule"},
              {"text": "🗑 删规则", "callback_data": "del_rule"}],
             [{"text": "✏️ 改出口", "callback_data": "edit_rule"}, {"text": "📚 加规则集", "callback_data": "add_rs"},
@@ -2302,6 +2302,80 @@ def _app_pick(key):
     rows.append([{"text": ("" if cur else "✓ ") + "跟随默认", "callback_data": f"appx:{key}:"}])
     rows.extend(_back_rows(APP_BACK))
     return f"📱 <b>{app[1]}</b> 走哪个出口?", {"inline_keyboard": rows}
+
+
+# ── 解锁测试(判断与临时内核在 unlocktest.py; 点到才 import, 缺了它 Bot 照常起) ──
+_unlock_last = {}        # (服务键, 出口) → (结果, 地区, 日期, 时刻)。只在内存里, Bot 重启就回到「待检测」
+
+
+def _unlock_exit(c, tag):
+    """出口名 → (显示名, 内核里的名字)。故障组按它此刻选中的成员测: 临时内核里没有组, 组自己会换。"""
+    if tag in urltest_groups(c):
+        now = clash_get("/proxies/" + urllib.parse.quote(tag, safe=""))["now"]
+        return f"{tag} → {now}", now
+    direct = {o["tag"] for o in c["outbounds"] if o.get("type") == "direct"}
+    return tag, "DIRECT" if tag in direct or tag == "direct" else tag
+
+
+def _unlock_key(c, key, x):
+    """结果记在哪个出口名下。带上节点内容: 删掉再加一个同名的, 不沿用旧节点的结果; 直出带上
+    WDA 开没开: 它换掉的正是直出的解析, 开关前后不是一回事。"""
+    how = _wda_on(c) if x == "DIRECT" else [o for o in c["outbounds"] if o["tag"] == x]
+    return key, x, hash(json.dumps(how, sort_keys=True))
+
+
+def _unlock_line(v):
+    return v[0] + (f" · {v[1]}" if v[1] else "")
+
+
+def _unlock_home():
+    """每行都按服务**此刻**走的出口取结果: 换了出口就显示新出口的, 那个出口没测过就是「待检测」。"""
+    import unlocktest as ut
+    c = load(); today = time.strftime("%m-%d"); lines = []
+    for s in ut.SITES:
+        tag = _singbox_route(s[2])[0]
+        try:
+            shown, x = _unlock_exit(c, tag)
+        except Exception:  # noqa: BLE001        # 内核没在运行, 问不到故障组选中了谁: 页面照样打开
+            shown, x = tag, None
+        v = _unlock_last.get(_unlock_key(c, s[0], x))
+        lines.append(f"{s[1]}: {_unlock_line(v) if v else '待检测'}({shown})" + (f" {v[3] if v[2] == today else v[2]}" if v else ""))
+    btns = [{"text": s[1], "callback_data": "ulk:" + s[0]} for s in ut.SITES]
+    rows = [[{"text": "测试全部", "callback_data": "ulk:all"}]] + [btns[i:i + 3] for i in range(0, len(btns), 3)]
+    rows.extend(_back_rows(RULE_BACK))
+    return ("<b>解锁测试</b>\n" + "\n".join(lines) + "\n\n括号里是它现在走的出口, 后面是什么时候测的。"
+            "点服务名, 看它在每个出口上的结果。", {"inline_keyboard": rows})
+
+
+def unlock_run(key):
+    """key = "all": 每个服务按现在走的出口测; 否则: 这一个服务在每个出口上各测一次。返回 (正文, 键盘)。"""
+    import unlocktest as ut
+    c = load(); site = next((s for s in ut.SITES if s[0] == key), None)
+    if key != "all" and not site:
+        return "没有这个服务, 重开列表再试", RULE_BACK
+    try:
+        with open(MIHOMO_CFG, encoding="utf-8") as f:
+            live = json.load(f)
+        now = {s[0]: _unlock_exit(c, _singbox_route(s[2])[0]) for s in ([site] if site else ut.SITES)}
+        where = [(k, x) for k, (_t, x) in now.items()]
+        if site:                         # 现在走的排第一; 组也算进来(它选中的那个成员), 其余出口随后
+            where += [(key, x) for x in (_unlock_exit(c, t)[1] for t in concrete_tags(c)) if (key, x) not in where]
+        got = ut.run(where, live)
+    except Exception as e:  # noqa: BLE001        # 不打印异常正文: 可能带节点信息
+        return f"没测成({type(e).__name__}): 内核没在运行, 或临时内核起不来。先点「自检」看看。", RULE_BACK
+    at = (time.strftime("%m-%d"), time.strftime("%H:%M"))
+    for (k, x), v in got.items():
+        _unlock_last[_unlock_key(c, k, x)] = v + at
+    if not site:
+        return _unlock_home()
+    name = {_unlock_exit(c, t)[1]: t for t in concrete_tags(c)}
+    lines = [f"{name.get(x, x)}: {_unlock_line(got[(k, x)])}" + ("(现在走这个)" if i == 0 else "")
+             for i, (k, x) in enumerate(where)]
+    rows = [[{"text": "再测一次", "callback_data": "ulk:" + key}]]
+    if site[3]:
+        rows[0].append({"text": "给它选出口", "callback_data": "appk:" + site[3]})
+    rows.append([{"text": "返回解锁测试", "callback_data": "ulk"}])
+    return f"<b>{site[1]}</b> 在各出口上:\n" + "\n".join(lines) + f"\n\n{at[1]} 测完。", {"inline_keyboard": rows}
 
 
 def refresh_rulesets():
@@ -5322,6 +5396,11 @@ def _handle_cb_inner(chat, mid, data, uid=None):
         ok, msg = reassign_rule(int(idx), target); edit(chat, mid, msg if ok else ("❌ " + msg), RULE_BACK); return
     if data == "appx":
         edit(chat, mid, *_app_page()); return
+    if data == "ulk":
+        edit(chat, mid, *_unlock_home()); return
+    if data.startswith("ulk:"):
+        edit(chat, mid, "测试中, 最多约 20 秒…", RULE_BACK)
+        run_bg(chat, lambda: edit(chat, mid, *unlock_run(data[4:]))); return
     if data.startswith("appk:"):
         edit(chat, mid, *_app_pick(data[5:])); return
     if data.startswith("appx:"):

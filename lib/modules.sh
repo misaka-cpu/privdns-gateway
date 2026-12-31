@@ -68,6 +68,7 @@ deploy/bot/update-rules.sh update-rules.sh 755
 deploy/bot/scheduled-update.sh scheduled-update.sh 755
 deploy/bot/healthcheck.py healthcheck.py 755
 deploy/bot/kernelfollow.py kernelfollow.py 755
+deploy/bot/unlocktest.py unlocktest.py 755
 deploy/bot/installset.py installset.py 755"
 # installset.py: 安装清单的写与核对(lib/installset.sh 定全集), doctor 的「安装清单」一项 import 它。
 # pdg-adblock.sh / pdg-lan.sh / pdg-rescue.sh / pdg-ios.sh / pdg-kernel.sh 那五行: pdg.sh 拆出去的段(建议 4; adblock、内网面板 lan、救援平面 rescue、iOS 描述文件 ios、

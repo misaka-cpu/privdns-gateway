@@ -1308,6 +1308,10 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-app-exit.py
 
+      - name: "解锁测试 (认不出就说不准/结果来自对应出口/临时内核不留痕/页面只用文字)"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: python3 tests/test-unlock-test.py
+
       - name: "紧急默认出口 (只改 route.final/三目标同事务/原值不被覆盖/stale 拒绝)"
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-emergency-exit.py
