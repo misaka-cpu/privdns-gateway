@@ -203,6 +203,8 @@ def run(jobs, live):
            "listeners": [{"name": f"u{i}", "type": "mixed", "listen": "127.0.0.1", "port": n, "proxy": x}
                          for i, (x, n) in enumerate(ports.items())],
            "rules": ["MATCH,REJECT"]}
+    if live.get("dns"):                  # WDA 开着: 解锁域名只问本机 DNS, 临时内核也得照样解析
+        cfg["dns"] = live["dns"]
     exe = shutil.which("mihomo") or "/usr/local/bin/mihomo"
     work = tempfile.mkdtemp(prefix="pdg-unlock.")
     try:

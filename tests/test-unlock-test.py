@@ -213,6 +213,13 @@ if KERN:
     eq("临时内核: 只听本机、不带管理口和别的入口", ({x["listen"] for x in cfg["listeners"]}, sorted(cfg), cfg["allow-lan"]),
        ({"127.0.0.1"}, ["allow-lan", "listeners", "log-level", "mode", "proxies", "rules"], False))
     eq("临时内核: 节点密码没落盘", DISK, [(True, [])])
+    sent.clear()
+    ut.subprocess.Popen = popen
+    dns = {"enable": True, "ipv6": True, "enhanced-mode": "normal", "nameserver": ["system"],
+           "nameserver-policy": {"+.netflix.com": "udp://127.0.0.1:53"}}
+    ut.run([("claude", "us")], {**LIVE, "dns": dns})
+    ut.subprocess.Popen = real_popen
+    eq("WDA 开着: 临时内核照正在用的内核那样解析", json.loads(sent[0]).get("dns"), dns)
     eq("测完: 临时目录收干净, 进程不在了", (os.listdir(work), os.path.exists(f"/proc/{pids[0]}")), ([], False))
     eq("内核里没有的出口: 说不准, 不说成连不上; 别的照测", ut.run([("claude", "没有的"), ("claude", "us")], LIVE),
        {("claude", "没有的"): ("说不准", ""), ("claude", "us"): ("支持", "US")})

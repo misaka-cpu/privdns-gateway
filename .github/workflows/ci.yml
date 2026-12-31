@@ -873,6 +873,10 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-wda-mihomo.py
 
+      - name: "WDA 解锁域名只问本机 DNS (每条渲染路径都带着/没开时配置不变/真内核照办)"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: python3 tests/test-wda-dns.py
+
       - name: "bot 凭据保护/后台执行器/BUSY 锁回归"
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-bot-credential.py

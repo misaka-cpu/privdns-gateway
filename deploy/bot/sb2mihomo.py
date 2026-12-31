@@ -21,6 +21,7 @@ mihomo 只吃 YAML;但 YAML 1.2 是 JSON 超集,合法 JSON 即合法 YAML,故�
 """
 from __future__ import annotations
 import json
+import re
 
 # 可作出口的代理协议(与 pdg-bot.py 的 PROXY_TYPES 对齐)
 PROXY_TYPES = ("shadowsocks", "vmess", "trojan", "vless", "hysteria", "hysteria2",
@@ -426,13 +427,14 @@ def _mixed_listeners(sb, direct_tags):
 # 代价: mihomo 每次启动多打一行 warning(classical 规则集在这里只看域名规则), 是预期的。
 # 保留名带连字符, bot 生成的规则集名是 rs_<8 位十六进制>, 撞不上; 真撞上就拒绝渲染, 不静默覆盖。
 PURE_IP_PROVIDER = "pdg-pure-ip"
+_UNLOCK_NAME = re.compile(r"[A-Za-z0-9_-]+(\.[A-Za-z0-9_-]+)+")      # 清单里认不出的行跳过: 一行坏的会让内核拒收整份
 PURE_IP_PAYLOAD = ["DOMAIN-REGEX,^$"]
 
 
 def singbox_to_mihomo(sb, *, redir_port=7893, controller="127.0.0.1:9090",
                       secret=None, external_ui=None, external_ui_url=None,
                       tls_ports=None, http_ports=None, rulesets=None,
-                      lan_domains=None, lan_addr="127.0.0.1"):
+                      lan_domains=None, lan_addr="127.0.0.1", unlock_domains=None):
     """把 sing-box 配置 dict 翻译成 mihomo 配置 dict。
 
     rulesets: 可选 {name: {url, behavior, format}} —— 提供则渲染 rule-providers + RULE-SET,
@@ -535,6 +537,14 @@ def singbox_to_mihomo(sb, *, redir_port=7893, controller="127.0.0.1:9090",
         # 换成非环回地址也一样 —— 是解析这一步走不通, 不是环回被拒)。要让它连到本机
         # 反代, 只能用 mihomo 自己的 hosts: 段。
         cfg["hosts"] = lan_hosts
+    unlock = [d for d in unlock_domains or [] if _UNLOCK_NAME.fullmatch(d)]
+    if unlock:
+        # WDA 开着: 这批域名是本机直出, 得拿到解锁 DNS 给的中继地址, 而只有本机 mosdns 会去问它。
+        # 没有 dns 段时内核**同时**问 resolv.conf 里的每一台、谁先答用谁, 后备的 1.1.1.1 通常更近,
+        # 于是拿到的多半是真实地址。这里点名: 这批域名只问本机; 其余照旧用系统那几台。
+        # ipv6 不写就是关, 会让其余直出流量从此不走 IPv6; normal = 不做假 IP, 也不记地址对应的域名。
+        cfg["dns"] = {"enable": True, "ipv6": True, "enhanced-mode": "normal", "nameserver": ["system"],
+                      "nameserver-policy": {"+." + d.lower(): "udp://127.0.0.1:53" for d in unlock}}
     if listeners:
         cfg["listeners"] = listeners
     if secret:

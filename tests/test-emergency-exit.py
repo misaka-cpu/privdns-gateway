@@ -108,7 +108,8 @@ def paths_for(box):
     以后往 _tx_paths 里加路径而忘了这里, 会当场红, 而不是等到某支用例莫名其妙失败。"""
     return {"rs_meta_path": box.root + "/opt/pdg-bot/rulesets.json",
             "platform_file": box.root + "/etc/privdns-gateway/platform",
-            "lan_table_file": box.root + "/etc/privdns-gateway/lan-panels.json"}
+            "lan_table_file": box.root + "/etc/privdns-gateway/lan-panels.json",
+            "unlock_file": box.root + "/etc/mosdns/rules/unlock.txt"}
 
 
 def _assert_paths_parity():

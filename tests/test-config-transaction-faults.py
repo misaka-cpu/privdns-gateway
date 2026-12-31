@@ -545,7 +545,7 @@ def main():
     b3.exit_tags = lambda c=None: ["hk"]
     b3._build_source = lambda url, path: (open(path, "wb").write(
         b'{"version": 1, "rules": [{"domain": ["added.example"]}]}') and (3, False) or (3, False))
-    b3._render_mihomo_bytes = lambda model, rs_meta=None: (
+    b3._render_mihomo_bytes = lambda model, rs_meta=None, unlock=None: (
         json.dumps({"proxies": [], "rules": [], "rule-providers": rs_meta or {}}).encode(), {})
     bt3 = b3._pdgtx()
     bt3.svc_stable = lambda unit, **k: (True, "")
@@ -620,7 +620,7 @@ def main():
     b9.PROFILE_ENV = box9.path("/etc/privdns-gateway/profile.env")
     b9.MIHOMO_CFG = box9.path("/etc/mihomo/config.yaml")
     b9.LOCKFILE = box9.env["PDG_LOCKFILE"]
-    b9._render_mihomo_bytes = lambda model, rs_meta=None: (b'{"proxies": [], "rules": []}', {})
+    b9._render_mihomo_bytes = lambda model, rs_meta=None, unlock=None: (b'{"proxies": [], "rules": []}', {})
     bt9 = b9._pdgtx()
     bt9.svc_stable = lambda unit, **k: (True, "")
     okr, msg = b9.set_tfo(True)
@@ -757,7 +757,7 @@ def main():
     b11.MOSDNS_CONF = box11.path("/etc/mosdns/config.yaml")
     b11.MOSDNS_DIRECT = box11.path("/etc/mosdns/rules/custom_direct.txt")
     b11.MIHOMO_CFG = box11.path("/etc/mihomo/config.yaml")
-    b11._render_mihomo_bytes = lambda model, rs_meta=None: (b'{"proxies": [], "rules": []}', {})
+    b11._render_mihomo_bytes = lambda model, rs_meta=None, unlock=None: (b'{"proxies": [], "rules": []}', {})
     live11 = {p: box11.read(p) for p in ("/etc/sing-box/config.json", "/etc/mosdns/config.yaml",
                                          "/etc/mosdns/rules/custom_direct.txt")}
 

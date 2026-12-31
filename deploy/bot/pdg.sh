@@ -5184,7 +5184,7 @@ import bot
 # 测试前缀。生产为空 ⇒ 下面这一圈是恒等变换。
 R = os.environ.get("PDG_RENDER_ROOT", "")
 if R:
-    for _n in ("SB", "MIHOMO_DIR", "MIHOMO_CFG", "LAN_TABLE_FILE", "RS_META",
+    for _n in ("SB", "MIHOMO_DIR", "MIHOMO_CFG", "LAN_TABLE_FILE", "RS_META", "MOSDNS_RULES",
                "MITM_CONFIG", "IOS_META", "IOS_ART_DIR"):
         _v = getattr(bot, _n, None)
         if isinstance(_v, str) and _v.startswith("/"):

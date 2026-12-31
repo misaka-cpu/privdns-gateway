@@ -330,7 +330,8 @@ Path(plat).write_text("ios\n", encoding="utf-8")
 # 先把注入入口本身钉死: 传得进去就说明这条路还在, 那么"渲染结果干净"只是因为这次没传。
 try:
     M.deriver_from_paths(rs_meta_path=os.path.join(d, "rs.json"), mitm_hijack_file=hij,
-                         platform_file=plat, lan_table_file=os.path.join(d, "lan.json"))
+                         platform_file=plat, lan_table_file=os.path.join(d, "lan.json"),
+                         unlock_file=os.path.join(d, "unlock.txt"))
     bad("deriver_from_paths 仍收 mitm_hijack_file —— 注入入口还在")
 except TypeError:
     ok("deriver_from_paths 不再收 mitm_hijack_file(注入入口已删)")
@@ -338,7 +339,8 @@ except TypeError:
 # 再看实际行为: 那份残留就摆在盘上的标准位置, 渲染器必须**根本不去读它**。
 deriver = M.deriver_from_paths(rs_meta_path=os.path.join(d, "rs.json"),
                                platform_file=plat,
-                               lan_table_file=os.path.join(d, "lan.json"))
+                               lan_table_file=os.path.join(d, "lan.json"),
+                               unlock_file=os.path.join(d, "unlock.txt"))
 try:
     out = deriver({"model": json.dumps(MODEL).encode("utf-8")}).decode("utf-8")
 except Exception as e:  # noqa: BLE001

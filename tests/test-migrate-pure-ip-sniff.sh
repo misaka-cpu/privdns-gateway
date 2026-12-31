@@ -97,11 +97,13 @@ mk(){
   SC_LOG="$SBOX/sc.log"; MH_LOG="$SBOX/mh.log"; : > "$SC_LOG"; : > "$MH_LOG"
   echo android > "$SBOX/etc/privdns-gateway/platform"
   sed 's/__SERVER_IP__/192.0.2.10/' "$ROOT/deploy/singbox/config.json.tmpl" > "$SBOX/etc/sing-box/config.json"
+  mkdir -p "$SBOX/etc/mosdns/rules"; : > "$SBOX/etc/mosdns/rules/unlock.txt"
+  if [[ -n "${WDA:-}" ]]; then echo domain:netflix.com > "$SBOX/etc/mosdns/rules/unlock.txt"; fi
   sbox_py '
 import json, os, sys
 import bot
 R = os.environ["SBOX"]
-for n in ("SB", "MIHOMO_DIR", "MIHOMO_CFG", "LAN_TABLE_FILE", "RS_META", "MITM_CONFIG", "IOS_META", "IOS_ART_DIR"):
+for n in ("SB", "MIHOMO_DIR", "MIHOMO_CFG", "LAN_TABLE_FILE", "RS_META", "MOSDNS_RULES", "MITM_CONFIG", "IOS_META", "IOS_ART_DIR"):
     v = getattr(bot, n, None)
     if isinstance(v, str) and v.startswith("/"):
         setattr(bot, n, R + v)
@@ -153,6 +155,10 @@ cmp -s "$(cfg)" "$SBOX/new-ref.yaml" && ok "换上的就是真渲染器对同一
 grep -q -- '-t -d' "$MH_LOG" && ! grep -q BADARGS "$MH_LOG" && ok "替换前对候选跑过 mihomo -t(候选与现网同目录)" \
   || bad "mihomo -t 没跑或入参不对: $(tr '\n' ' ' <<<"$(cat "$MH_LOG")")"
 clean_dir "" "成功路径"
+WDA=1 mk; run
+[[ $RC -eq 0 ]] && cmp -s "$(cfg)" "$SBOX/new-ref.yaml" && grep -qF '"+.netflix.com": "udp://127.0.0.1:53"' "$(cfg)" \
+  && ok "WDA 开着的机器: 重渲之后解锁域名仍点名问本机 DNS" || bad "WDA 开着的机器: rc=$RC, 重渲之后没有点名本机 DNS"
+mk; run
 
 echo; echo "── 2. 再跑一次 → 幂等 ──"
 s1="$(sha_now)"; : > "$SC_LOG"; : > "$MH_LOG"

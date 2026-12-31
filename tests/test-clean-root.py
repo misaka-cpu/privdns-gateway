@@ -171,7 +171,8 @@ PROBE = textwrap.dedent('''
     # 走真实链路: cfgrestore 的 deriver → mihomorender → sb2mihomo → 候选字节
     fn = M.deriver_from_paths(lan_table_file="/nonexistent/lan-panels.json",
                               rs_meta_path="/nonexistent/rulesets.json",
-                              platform_file="/nonexistent/platform")
+                              platform_file="/nonexistent/platform",
+                              unlock_file="/nonexistent/unlock.txt")
     data = fn({"model": json.dumps(model).encode()})
     print("RENDER:" + hashlib.sha256(data).hexdigest())
     print("HASMATCH:" + str(b"MATCH,jp" in data))

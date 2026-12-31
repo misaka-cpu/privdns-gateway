@@ -101,7 +101,7 @@ import mihomorender as M
 model = json.loads(%r)
 meta = json.loads(%r)
 data, meta_out = M.render_bytes(model, lan_domains=[], rulesets=M.rulesets_arg(meta),
-                                tls_ports=None)
+                                tls_ports=None, unlock_domains=[])
 print("SHA:" + hashlib.sha256(data).hexdigest())
 print("RS:" + json.dumps(M.rulesets_arg(meta), sort_keys=True))
 print("BH:" + str(M.mrs_behavior(open(%r, "rb").read())))
@@ -157,7 +157,8 @@ try:
     json.dump(json.loads(%r), open(os.path.join(d, "rulesets.json"), "w"))
     fn = M.deriver_from_paths(lan_table_file=os.path.join(d, "lan-panels.json"),
                               rs_meta_path=os.path.join(d, "rulesets.json"),
-                              platform_file=os.path.join(d, "platform"))
+                              platform_file=os.path.join(d, "platform"),
+                              unlock_file=os.path.join(d, "unlock.txt"))
     data = fn({"model": json.dumps(json.loads(%r)).encode()})
     print("SHA:" + hashlib.sha256(data).hexdigest())
     print("HASPROV:" + str("rs_yaml" in json.loads(data.decode())["rule-providers"]))
@@ -203,7 +204,7 @@ try:
 finally:
     bot._platform = _p
 shared_bytes, _m2 = M.render_bytes(MODEL, rulesets=shared_rs, tls_ports=None,
-                                   lan_domains=[])
+                                   lan_domains=[], unlock_domains=[])
 if hashlib.sha256(bot_bytes).hexdigest() == hashlib.sha256(shared_bytes).hexdigest():
     ok("bot._render_mihomo_bytes 与 mihomorender.render_bytes 逐字节相同")
 else:

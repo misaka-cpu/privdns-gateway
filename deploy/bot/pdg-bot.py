@@ -767,7 +767,7 @@ def _mihomo_rulesets(meta=None):
         return {}
     return mihomorender.rulesets_arg(meta)
 
-def _render_mihomo_bytes(model, rs_meta=None):
+def _render_mihomo_bytes(model, rs_meta=None, unlock=None):
     """从给定 model 渲染出 mihomo 配置的**字节**(不落盘)。返回 (bytes, meta)。
 
     事务在候选阶段用它: 内核配置是 model 的派生物, 必须和 model 在同一笔事务里一起校验、
@@ -777,7 +777,8 @@ def _render_mihomo_bytes(model, rs_meta=None):
     return mihomorender.render_bytes(
         model, rulesets=_mihomo_rulesets(rs_meta),
         tls_ports=[443] if _platform() == "ios" else None,
-        lan_domains=mihomorender.read_lan_domains(LAN_TABLE_FILE))
+        lan_domains=mihomorender.read_lan_domains(LAN_TABLE_FILE),
+        unlock_domains=_read_unlock_domains() if unlock is None else unlock)
 
 
 def _render_mihomo_file():
@@ -794,6 +795,7 @@ def _render_mihomo_file():
         # 能力(本轮就是面板路由全丢, 而事务那条路好好的)。
         # tests/test-render-shared.py 有一条守卫盯着两条路的产出必须逐字节相同。
         lan_domains=mihomorender.read_lan_domains(LAN_TABLE_FILE),
+        unlock_domains=_read_unlock_domains(),
         **_panel_render_args(model))
     _write_mihomo(cfg)
     return meta
@@ -826,7 +828,8 @@ def _mihomo_derive(staged):
     # "翻译不了"被丢掉, 或者已删的又冒出来。
     staged_meta = staged.get("rs_meta")
     data, meta = _render_mihomo_bytes(
-        model, rs_meta=json.loads(staged_meta.decode("utf-8")) if staged_meta else None)
+        model, rs_meta=json.loads(staged_meta.decode("utf-8")) if staged_meta else None,
+        unlock=mihomorender.staged_unlock_domains(staged))   # 开 / 关 WDA 时按新清单渲染
     try:
         mihomorender.check_meta(meta)
     except mihomorender.RenderRefused as e:
@@ -1297,13 +1300,9 @@ WDA_DOMAINS = [
 ]
 
 def _read_unlock_domains():
-    """现网 unlock.txt 是上一版 WDA 内联规则的精确清单, 用于跨版本替换旧规则。"""
-    try:
-        return [line.strip()[len("domain:"):]
-                for line in open(os.path.join(MOSDNS_RULES, "unlock.txt"), encoding="utf-8")
-                if line.strip().startswith("domain:") and line.strip()[len("domain:"):]]
-    except OSError:
-        return []
+    """现网 unlock.txt 是上一版 WDA 内联规则的精确清单, 用于跨版本替换旧规则; 渲染内核配置时也据它
+    点名哪些域名只问本机 DNS。"""
+    return mihomorender.read_unlock_domains(os.path.join(MOSDNS_RULES, "unlock.txt"))
 
 
 def _is_wda_rule(rule, previous_domains=None):

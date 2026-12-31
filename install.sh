@@ -987,13 +987,15 @@ install -d -m700 /etc/mihomo
 python3 - <<PY
 import json, os, sys
 sys.path.insert(0, "$REPO_DIR/deploy/bot")
-import sb2mihomo
+import sb2mihomo, mihomorender                         # 先 sb2mihomo: 后者会把已装的旧目录插到最前
 model = json.load(open("/etc/sing-box/config.json"))   # config.json 仍是核无关的数据模型
 # 这里曾经把 /etc/mosdns/rules/mitm_hijack.txt 里的接管域名读出来一起渲染, 好让重装后的
 # WLOC 不静默失效。WLOC 位置改写连同它专属的 MITM 执行能力已退役, 那条 MITM-OUT 出站与
 # gs-loc 路由不再渲染 —— 而且**尤其**不能照旧读那份文件: 它是用户机器上的残留, 照读就等于
 # 让一台全新安装的机器把已退役的流量路径自己长回来。
-cfg, _ = sb2mihomo.singbox_to_mihomo(model, redir_port=7893)
+# 重装时模型与解锁清单都是原样保留的: WDA 本来开着, 这里就得照样带上(全新安装是空清单)。
+cfg, _ = sb2mihomo.singbox_to_mihomo(
+    model, redir_port=7893, unlock_domains=mihomorender.read_unlock_domains("/etc/mosdns/rules/unlock.txt"))
 with open("/etc/mihomo/config.yaml", "w") as f:
     json.dump(cfg, f, ensure_ascii=False, indent=2)   # JSON 即合法 YAML
 os.chmod("/etc/mihomo/config.yaml", 0o600)

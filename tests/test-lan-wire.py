@@ -104,7 +104,7 @@ import ast
 
 # mitm_domains 曾经也在这份清单里。WLOC 退役后渲染器不再接受它, 留着会让这条守卫
 # 反过来要求两条渲染路径传一个已经不存在的参数。
-ENV_KWARGS = {"lan_domains"}
+ENV_KWARGS = {"lan_domains", "unlock_domains"}
 RENDER_CALLS = {"singbox_to_mihomo", "render_bytes"}
 
 for src in ("deploy/bot/pdg-bot.py", "deploy/bot/mihomorender.py"):
