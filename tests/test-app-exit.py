@@ -343,6 +343,35 @@ text, _ = tap("delx:hk")
 eq("组里最后一个成员删掉、组跟着没了: 选了组的应用也改回默认",
    ("ChatGPT" in text, "grp" in bot.exit_tags(bot.load()), bot._app_picked(bot.load()), dangling()), (True, False, {}, []))
 
+TG_RULE = {"inbound": ["tg-proxy"], "outbound": "hk"}
+for what, final, prep in (("普通出口", "jp", lambda: None), ("默认出口正是它", "hk", lambda: None),
+                          ("还有应用也选了它", "jp", lambda: must("应用", bot.set_app_exit("openai", "hk")))):
+    reset(final=final)
+    prep()
+    must("Telegram", bot.set_tg_exit("hk"))
+    must("点名", bot.add_rule("pinned.example", "hk"))
+    eq("先确认 Telegram 单独选了它(%s)" % what, TG_RULE in bot.load()["route"]["rules"], True)
+    text, _ = tap("delx:hk")
+    line = [x for x in text.splitlines() if "已改回跟随默认" in x]
+    eq("删掉 Telegram 单独选的出口(%s): Telegram 回到跟随默认, 当场说" % what,
+       (text.startswith("✅ 已删除 hk"), bot._tg_exit(bot.load()), len(line), "Telegram" in "".join(line), "ChatGPT" in "".join(line)),
+       (True, None, 1, True, "应用" in what))
+    eq("  没有留下 Telegram 的规则, 单独加的域名照旧改走默认出口",
+       ([r for r in bot.load()["route"]["rules"] if r.get("inbound")], route("pinned.example"), dangling()), ([], "jp", []))
+    tap("fin:us")
+    eq("  之后换默认出口: Telegram 跟着走", (bot._tg_exit(bot.load()), bot.load()["route"]["final"]), (None, "us"))
+
+reset()
+must("Telegram", bot.set_tg_exit("us"))
+text, _ = tap("delx:hk")
+eq("删的不是 Telegram 选的那个: Telegram 不动, 也不提它", ("Telegram" in text, bot._tg_exit(bot.load())), (False, "us"))
+
+reset()
+bot.apply_sb(lambda c: c["outbounds"].append({"type": "urltest", "tag": "grp", "outbounds": ["hk"]}))
+must("Telegram 选故障组", bot.set_tg_exit("grp"))
+text, _ = tap("delx:hk")
+eq("Telegram 选的组跟着最后一个成员没了: 同样回到跟随默认", ("Telegram" in text, bot._tg_exit(bot.load()), dangling()), (True, None, []))
+
 reset()
 pick_and_pin()
 s1 = state()

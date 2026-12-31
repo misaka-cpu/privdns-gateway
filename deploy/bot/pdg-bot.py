@@ -3644,7 +3644,8 @@ def _cut_exit(c, tag):
     """在 model 上去掉一个出口, 连同因此变空的故障组。返回 (默认出口, 去掉的那些名字)。
 
     **先定默认出口, 再改规则**: 被删的正好是默认出口时, 先改规则等于把规则又指回它自己,
-    内核校验不过, 整笔被拒 —— 用户只看到一段英文, 出口怎么都删不掉。"""
+    内核校验不过, 整笔被拒 —— 用户只看到一段英文, 出口怎么都删不掉。
+    Telegram 那条规则是删掉、不是改去向: 没有它就是「跟随默认」, 改去向会一直算单独选过。"""
     had = {o.get("tag") for o in c["outbounds"]}
     c["outbounds"] = [o for o in c["outbounds"] if o.get("tag") != tag]
     for o in c["outbounds"]:
@@ -3654,6 +3655,8 @@ def _cut_exit(c, tag):
     live = {o.get("tag") for o in c["outbounds"]}
     if c["route"].get("final") not in live:
         c["route"]["final"] = next(iter(exit_tags(c)), "direct")
+    c["route"]["rules"] = [r for r in c["route"]["rules"]
+                           if not (r.get("inbound") == [TG_INBOUND] and r.get("outbound") not in live)]
     for r in c["route"]["rules"]:
         if r.get("outbound") and r["outbound"] not in live:
             r["outbound"] = c["route"]["final"]
@@ -3661,12 +3664,12 @@ def _cut_exit(c, tag):
 
 
 def del_exit(tag):
-    """删出口 / 故障组, 一笔事务。指着它的规则改走默认出口; 「按应用选出口」里选了它的应用改回
-    「跟随默认」(删掉那份规则集) —— 只改去向的话, 它会一直算"单独选过", 以后换默认出口不跟着走。"""
+    """删出口 / 故障组, 一笔事务。指着它的规则改走默认出口; 「按应用选出口」里选了它的应用、单独选了它的
+    Telegram 改回「跟随默认」(应用还要删掉那份规则集) —— 只改去向的话, 它会一直算"单独选过", 以后换默认出口不跟着走。"""
     c = load()
     if tag not in deletable_tags(c):
         return False, f"出口 {tag} 不存在或不能删, 重开列表再试"
-    was = c["route"].get("final"); picked = _app_picked(c)
+    was = c["route"].get("final"); picked = _app_picked(c); tg = _tg_exit(c)
     final, gone = _cut_exit(c, tag)              # 只在内存里算, 盘上的下面那笔事务里改
     apps = [a for a in APPS if picked.get(a[0]) in gone]
     names = {_ruleset_name(APP_LIST_URL % a[0]) for a in apps}
@@ -3690,8 +3693,9 @@ def del_exit(tag):
     out = f"已删除 {tag}"
     if final != was:
         out += f"\n默认出口原来是它, 已换成 <b>{final}</b>。"
-    if apps:
-        out += "\n这些应用原来走它, 已改回跟随默认: " + "、".join(a[1] for a in apps) + "。"
+    back = [a[1] for a in apps] + (["Telegram"] if tg in gone else [])
+    if back:
+        out += "\n这些应用原来走它, 已改回跟随默认: " + "、".join(back) + "。"
     return True, out
 
 

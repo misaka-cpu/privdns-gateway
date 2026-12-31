@@ -106,7 +106,7 @@ gvt2.com / gvt3.com / android.com`，`systemctl restart dnsdist` 生效。
   clash_api 不可用时回落旧的 JP→落地 TCP 握手。
 - **流量统计**：`/connections` 汇总 累计上下行 + 活跃连接数 + 按出口(chains[0])分组。
 - **故障切换组管理**：`add_group(名 成员…)` 建 urltest 组；`exit_tags` 纳入组(可作默认出口/规则目标)；
-  删除出口时从各组成员清理、空组自动删、悬挂引用回落 final。
+  删除出口时从各组成员清理、空组自动删、悬挂引用回落 final；单独选了它的应用与 Telegram 改回跟随默认。
 - **iOS 描述文件下发**：由 `/opt/pdg-bot/pdg-dot.mobileconfig.tmpl` 填 DoT host/IP/UUID → `sendDocument` 发到 DM。
   ⚠️ 模板 OnDemand 蜂窝规则探测 `http://<IP>:81/probe`，需另配一个**只对内网卡(172.22)放行的 :81→200** 端点才会在蜂窝下激活。
 - **配置备份/恢复**：备份 = 打包 sing-box+mosdns+规则集 → `sendDocument`（含出口密码，注意保管）；
