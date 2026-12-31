@@ -5,7 +5,8 @@
   · 每个网站、每条连接写的出口与内核里真的一致; 断开的只是点的那些;
   · 日志里不出现节点地址、密码和手机的地址 —— 失败的原文里就带着节点地址;
   · 听日志时用户点了别的, 不把日志盖到他正看的页面上; 到点、点停、内核断了都会收尾;
-  · 没人再点的页面会把网站名收起来。
+  · 没人再点的页面会把网站名收起来;
+  · 流量页两段各写清楚量的是什么, 数字一律先下载后上传。
 """
 import importlib.util
 import json
@@ -104,6 +105,19 @@ for i in range(300):
 page = bot._klog_page(buf)[0]
 eq("日志: 记录有上限, 页面只列最近几种", (len(buf), page.count(" → us"), "h299." in page, "较早的 185 项未列出" in page), (200, bot.KLOG_SHOW, True, True))
 eq("日志: 尖括号转义", "&lt;b&gt;" in one("info", f"[TCP] {SRC} --> <b>:443 match Match using us"), True)
+
+# ══ 流量页: 两段各写清楚量的是什么, 一律先下载后上传 ════════════════════════════
+keep = bot.clash_up, bot.clash_get, bot._vnstat
+bot.clash_up = lambda: True
+bot.clash_get = lambda path: {"downloadTotal": 3 * 1024 ** 2, "uploadTotal": 2048, "connections": [
+    {"chains": ["jp"], "download": 5 * 1024, "upload": 7}, {"chains": ["jp"], "download": 1024, "upload": 1}, {"chains": ["us"], "download": 9, "upload": 1024}]}
+bot._vnstat = lambda: "今日 ↓1 ↑2"
+eq("流量页: 代理流量与整机流量", bot.traffic_text(), "📈 <b>代理流量(内核重启后清零)</b>\n累计 ↓3.0MB ↑2.0KB\n活跃连接 3\n"
+   "• <b>jp</b>: 2条 ↓6.0KB ↑8B\n• <b>us</b>: 1条 ↓9B ↑1.0KB\n\n📊 <b>整机流量(网卡统计)</b>\n今日 ↓1 ↑2")
+bot.clash_get = lambda path: 1 / 0
+bot._vnstat = lambda: ""
+eq("流量页: 内核读不到、网卡统计还没有数", bot.traffic_text(), "代理流量读取失败: division by zero\n\n📊 整机流量: 暂无统计数据")
+bot.clash_up, bot.clash_get, bot._vnstat = keep
 
 # ══ 2. 列表与断开(假的内核接口) ═══════════════════════════════════════════════
 CONNS, KILLED, TICK = [], [], iter(range(60))

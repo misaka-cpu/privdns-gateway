@@ -208,11 +208,11 @@ def typing(*a, **k):
     return True, "好了"
 
 
-bot.add_rule = bot.del_rule = bot.add_group = bot.reorder_exits = bot.rename_exit = bot.apply_sb = typing
+bot.add_rule = bot.del_rule = bot.add_group = bot.reorder_exits = bot.rename_exit = bot.set_ruleset_label = bot.apply_sb = typing
 bot.delete_credential_async = lambda *a: None
 LINK = "ss://YWVzLTEyOC1nY206cHc=@192.0.2.9:8388#new"
 for act, text in (("add_rule", "a.example jp"), ("del_rule", "a.example"), ("add_group", "g a b"), ("edit_grp:g", "a b"),
-                  ("order_exit", "a b"), ("rename_exit:a", "b"), ("add_exit", LINK), ("", "/restart")):
+                  ("order_exit", "a b"), ("rename_exit:a", "b"), ("rs_label:rs-x", "新名字"), ("add_exit", LINK), ("", "/restart")):
     SEEN.clear()
     WHILE.clear()
     bot.state[1] = act

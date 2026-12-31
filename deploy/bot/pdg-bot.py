@@ -2537,7 +2537,7 @@ def _vnstat():
 
 def traffic_text():
     parts = []
-    # 实时: clash_api —— 当前连接 + 「本会话」(sing-box 启动以来)经代理流量, sing-box 重启即清零
+    # 代理流量: clash_api —— 当前连接 + 内核启动以来经代理的流量, 内核重启后清零
     if clash_up():
         try:
             d = clash_get("/connections")
@@ -2546,16 +2546,16 @@ def traffic_text():
             for cn in conns:
                 tag = (cn.get("chains") or ["?"])[0]
                 cnt[tag] += 1; up[tag] += cn.get("upload", 0); dn[tag] += cn.get("download", 0)
-            lines = [f"• <b>{t}</b>: {cnt[t]}条 ↑{_fmt_bytes(up[t])} ↓{_fmt_bytes(dn[t])}"
+            lines = [f"• <b>{t}</b>: {cnt[t]}条 ↓{_fmt_bytes(dn[t])} ↑{_fmt_bytes(up[t])}"
                      for t, _ in cnt.most_common()]
-            parts.append("📈 <b>实时(内核本会话, 重启清零)</b>\n"
-                         f"会话累计 ↑{_fmt_bytes(d.get('uploadTotal'))} ↓{_fmt_bytes(d.get('downloadTotal'))}\n"
+            parts.append("📈 <b>代理流量(内核重启后清零)</b>\n"
+                         f"累计 ↓{_fmt_bytes(d.get('downloadTotal'))} ↑{_fmt_bytes(d.get('uploadTotal'))}\n"
                          f"活跃连接 {len(conns)}" + ("\n" + "\n".join(lines) if lines else ""))
         except Exception as e:  # noqa: BLE001
-            parts.append(f"实时读取失败: {e}")
+            parts.append(f"代理流量读取失败: {e}")
     v = _vnstat()
-    parts.append("📊 <b>总用量(vnstat·网卡真实)</b>\n" + v if v
-                 else "📊 总用量: vnstat 暂无数据")
+    parts.append("📊 <b>整机流量(网卡统计)</b>\n" + v if v
+                 else "📊 整机流量: 暂无统计数据")
     return "\n\n".join(parts)
 
 # ── 现在连着什么 / 实时日志(都是现问本机的内核: 不落盘, 不改配置) ──
@@ -6227,6 +6227,7 @@ def handle_text(chat, text, mid=None, uid=None):
         send_plain(chat, ("✅ " if ok else "") + msg); return
     if act.startswith("rs_label:"):
         name = act.split(":", 1)[1]
+        send_plain(chat, "⏳ 正在设置…")
         ok, msg = set_ruleset_label(name, "" if text.strip() == "-" else text)
         send_plain(chat, msg if ok else ("❌ " + msg)); return
     if act == "ios_ssid":

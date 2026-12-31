@@ -53,8 +53,8 @@ iOS 靠描述文件的 OnDemand「探测 `:81` 成功才启用 DoT」。
   一个 token 只能一个实例轮询——要么只在一台跑 `pdg-bot`,要么各用各的 bot。
 
 ## 流量统计"看着不准"
-- bot 📈流量 的「实时」来自 clash_api = **内核本会话**(mihomo 重启即清零)且**只算经代理的流量**;不是机器总用量。
-- 要准确的今日/本月/累计看「总用量(vnstat·网卡真实)」或 `sudo pdg traffic`(vnstat 刚装需跑几分钟才有数)。
+- bot 📈流量 的「代理流量」来自 clash_api,**只算经代理的流量**,mihomo 重启后清零;不是整机用量。
+- 要准确的今日/本月/累计看「整机流量(网卡统计)」或 `sudo pdg traffic`(vnstat 刚装需跑几分钟才有数)。
 
 ## pdg 报「缺少拆出去的一段」
 - pdg.sh 的一部分拆到了 `/opt/pdg-bot/pdg-<段>.sh`(现在五段: iOS 描述文件 `pdg-ios.sh`、救援平面 `pdg-rescue.sh`、内网面板 `pdg-lan.sh`、去广告 `pdg-adblock.sh`、内核跟随 `pdg-kernel.sh`, 按载入顺序; Android 上也装 `pdg-ios.sh`)。缺了它(被删、是空文件、读不了), 除了 `pdg uninstall`
