@@ -145,7 +145,7 @@ else:
 untouched("首次发 SSID 之后")
 asked = [kb for _t, kb in EDITS if "iosgen:legacy" in kb_cbs(kb) and "iosgen:fresh" in kb_cbs(kb)]
 if asked:
-    ok("问了「以前装过 / 从未装过」, 并且给了取消的出口: %r" % kb_cbs(asked[-1]))
+    ok("问了「安装过 / 从未安装」, 并且给了取消的出口: %r" % kb_cbs(asked[-1]))
 else:
     bad("没问就走了: 界面上给的按钮是 %r" % [kb_cbs(kb) for _t, kb in EDITS])
 if asked and any(c and c.endswith("cancel") for c in kb_cbs(asked[-1])):
@@ -164,7 +164,7 @@ print("══ 二、回答之后才生成, 并且用的是刚才发的那份 SSI
 setup()
 bot.handle_cb(1, 2, "iosgen:fresh")
 if SENT:
-    ok("回答「从未装过」→ 这才生成并发送")
+    ok("回答「从未安装」→ 这才生成并发送")
 else:
     bad("回答之后仍然没有生成")
 meta = json.load(open(META, encoding="utf-8"))
@@ -173,7 +173,7 @@ if meta["current"]["inputs"]["ssids"] == ["Home", "Office"]:
 else:
     bad("SSID 丢了或被清空: %r" % meta["current"]["inputs"].get("ssids"))
 if meta["migration_pending"] is False:
-    ok("「从未装过」→ 不挂迁移提示")
+    ok("「从未安装」→ 不挂迁移提示")
 else:
     bad("从未装过却记成了待迁移")
 

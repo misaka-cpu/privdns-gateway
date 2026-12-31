@@ -20,7 +20,7 @@ import time
 import urllib.parse
 import zlib
 
-YES, NO, PART, DOWN, UNSURE = "支持", "不支持", "只有自制剧", "连不上", "说不准"
+YES, NO, PART, DOWN, UNSURE = "支持", "不支持", "仅自制剧", "无法连接", "无法判断"
 WAIT = 10                    # 取一页最多等几秒(跳转、连接、整个响应都算在内)
 LIMIT = 3 << 20              # 解压后最多看这么多字节
 UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
@@ -64,7 +64,7 @@ def _get(port, url, hops=3):
             out = b""
             while len(out) < LIMIT:
                 if time.monotonic() > end:
-                    raise socket.timeout("太慢")
+                    raise socket.timeout("超时")
                 b = r.read1(65536)
                 if not b:
                     break
@@ -213,13 +213,13 @@ def run(jobs, live):
             p = subprocess.Popen([exe, "-d", work, "-f", "-"], stdin=subprocess.PIPE,
                                  stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         except OSError as e:
-            raise RuntimeError("起不了临时内核") from e
+            raise RuntimeError("无法启动临时内核") from e
         try:
             try:
                 p.stdin.write(json.dumps(cfg).encode())
                 p.stdin.close()
             except OSError as e:
-                raise RuntimeError("临时内核没收下配置") from e
+                raise RuntimeError("临时内核未接受配置") from e
             end = time.monotonic() + 8
             for n in ports.values():
                 while True:
@@ -228,7 +228,7 @@ def run(jobs, live):
                         break
                     except OSError:
                         if p.poll() is not None or time.monotonic() > end:
-                            raise RuntimeError("临时内核没起来") from None
+                            raise RuntimeError("临时内核启动失败") from None
                         time.sleep(0.05)
             with cf.ThreadPoolExecutor(12) as ex:
                 got = {j: ex.submit(_one, fns[j[0]], ports[j[1]]) for j in jobs if j[1] in ports}

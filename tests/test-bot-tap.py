@@ -117,14 +117,14 @@ methods = lambda: [m for m, _, _ in SEEN]
 
 # ══ 1. 内容没变 ═══════════════════════════════════════════════════════════════
 SCREEN[5] = ("旧的", [], KEY)
-bot.edit(1, 5, "🔌 <b>现在连着什么</b>\n空的", KEY)
+bot.edit(1, 5, "🔌 <b>活跃连接</b>\n空的", KEY)
 page = SCREEN[5]
 SEEN.clear()
-bot.edit(1, 5, "🔌 <b>现在连着什么</b>\n空的", KEY)
+bot.edit(1, 5, "🔌 <b>活跃连接</b>\n空的", KEY)
 eq("内容没变时刷新: 只发一次, 页面原样, 不露标签", (methods(), SCREEN[5] == page, "<b>" in page[0]), (["editMessageText"], True, False))
 SEEN.clear()
-eq("后台改消息, 内容没变: 算改成了, 也只发一次", (bot.edit_only(1, 5, "🔌 <b>现在连着什么</b>\n空的", KEY), methods(), SCREEN[5] == page), (True, ["editMessageText"], True))
-eq("内容没变也记得用户在看哪一页", bot._intent_now(1, 5)[2], "🔌 <b>现在连着什么</b>\n空的")
+eq("后台改消息, 内容没变: 算改成了, 也只发一次", (bot.edit_only(1, 5, "🔌 <b>活跃连接</b>\n空的", KEY), methods(), SCREEN[5] == page), (True, ["editMessageText"], True))
+eq("内容没变也记得用户在看哪一页", bot._intent_now(1, 5)[2], "🔌 <b>活跃连接</b>\n空的")
 SEEN.clear()
 bot.edit(1, 5, "a < b <坏", KEY)
 eq("HTML 真写错了: 还是退回纯文本", (methods(), SCREEN[5][0]), (["editMessageText"] * 2, "a < b <坏"))

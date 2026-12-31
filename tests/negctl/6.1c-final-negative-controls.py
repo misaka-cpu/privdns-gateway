@@ -456,7 +456,7 @@ def b22():
     s = read("deploy/bot/pdg-bot.py")
     s = sub(s, "            import checks\n            cert = checks._cert_path()",
             "            cert = CERT", "复用 checks._cert_path()")
-    s = sub(s, '            _DOT_HOST = "(读不到 DoT 域名: 证书 %s 不可读)" % cert',
+    s = sub(s, '            _DOT_HOST = "(无法读取 DoT 域名: 证书 %s 不可读)" % cert',
             '            _DOT_HOST = "?"', "读不到时如实说")
     write("deploy/bot/pdg-bot.py", s)
 

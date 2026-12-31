@@ -154,7 +154,7 @@ if "第 1 版" in txt and "无法确认" in txt:
 else:
     bad("状态页内容不对: %r" % txt[:120])
 if "iosack" in kb_cbs(kb):
-    ok("待迁移时状态页有「旧描述文件我已删除」按钮")
+    ok("待迁移时状态页有「旧描述文件已删除」按钮")
 else:
     bad("缺少迁移确认按钮: %r" % kb_cbs(kb))
 check_wording("状态页", txt) and ok("状态页文案不声称设备状态")
@@ -162,7 +162,7 @@ check_wording("状态页", txt) and ok("状态页文案不声称设备状态")
 bot.handle_cb(1, 2, "iosack")
 txt, kb = EDITS[-1]
 meta = json.load(open(META, encoding="utf-8"))
-if not meta["migration_pending"] and "无从核实" in txt:
+if not meta["migration_pending"] and "服务器无法核实" in txt:
     ok("确认迁移只是记下用户的自述, 并明说服务器无从核实")
 else:
     bad("迁移确认不对: pending=%s txt=%r" % (meta.get("migration_pending"), txt[:80]))

@@ -283,9 +283,9 @@ eq("选择页勾在 us", btn(tap("appk:youtube")[1])["appx:youtube:us"], "✓ us
 must("点名", bot.add_rule("youtube.com", "hk"))
 eq("被单独加的域名挡住: 列表页标 ⚠️、写实际出口", btn(tap("appx")[1])["appk:youtube"], "⚠️ YouTube · hk")
 text, _ = tap("appx:youtube:sg")
-eq("被挡住时再选: 说清楚实际走哪", "⚠️" in text and "实际走 <b>hk</b>" in text, True)
+eq("被挡住时再选: 说清楚实际走哪", "⚠️" in text and "实际出口为 <b>hk</b>" in text, True)
 text, _ = tap("appx:youtube:")
-eq("改回默认: 报的是实际出口", "跟随默认, 现在走 <b>hk</b>" in text, True)
+eq("改回默认: 报的是实际出口", "跟随默认，当前出口 <b>hk</b>" in text, True)
 eq("没选、被单独加的域名带走: 列表页写「规则(出口)」", btn(tap("appx")[1])["appk:youtube"], "YouTube · 规则(hk)")
 
 # 选的出口正好就是默认出口: 「选了它」和「跟随默认」走的一样, 列表页要看得出是哪一种
@@ -333,7 +333,7 @@ pick_and_pin()
 text, _ = tap("delx:hk")
 eq("默认出口正是它、又有规则指着它: 也删得掉, 没有悬空规则", (text.startswith("✅ 已删除 hk"), "hk" in bot.exit_tags(bot.load()), dangling()),
    (True, False, []))
-eq("默认出口换成了哪个, 当场说", ("默认出口原来是它, 已换成 <b>jp</b>" in text, bot.load()["route"]["final"]), (True, "jp"))
+eq("默认出口换成了哪个, 当场说", ("原默认出口已删除，现已切换为 <b>jp</b>" in text, bot.load()["route"]["final"]), (True, "jp"))
 eq("指着它的都改走新的默认出口", (route("pinned.example"), route("chatgpt.com"), route("www.netflix.com")), ("jp", "jp", "us"))
 
 reset()
@@ -352,7 +352,7 @@ for what, final, prep in (("普通出口", "jp", lambda: None), ("默认出口�
     must("点名", bot.add_rule("pinned.example", "hk"))
     eq("先确认 Telegram 单独选了它(%s)" % what, TG_RULE in bot.load()["route"]["rules"], True)
     text, _ = tap("delx:hk")
-    line = [x for x in text.splitlines() if "已改回跟随默认" in x]
+    line = [x for x in text.splitlines() if "已恢复跟随默认" in x]
     eq("删掉 Telegram 单独选的出口(%s): Telegram 回到跟随默认, 当场说" % what,
        (text.startswith("✅ 已删除 hk"), bot._tg_exit(bot.load()), len(line), "Telegram" in "".join(line), "ChatGPT" in "".join(line)),
        (True, None, 1, True, "应用" in what))

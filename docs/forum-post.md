@@ -169,7 +169,7 @@ sudo pdg report       # 生成脱敏诊断报告(贴出来求助用)
 ## 10. 常见问题
 
 - **手机完全没网** → 多半 mosdns 没应答:`sudo pdg doctor` 看「服务 / 本机DNS」。
-- **某域名没生效** → bot **📑 分流管理 → 🔎 测域名**,看它命中哪条规则/出口。
+- **某域名没生效** → bot **📑 分流管理 → 🔎 查询域名出口**,看它命中哪条规则/出口。
 - **iOS 蜂窝下不激活** → 删旧描述文件重装(新版探测 `:81` 已配好),开关一次飞行模式。
 - 更多见 [排障手册](https://github.com/misaka-cpu/privdns-gateway/blob/main/docs/TROUBLESHOOTING-PLAYBOOK.md)。
 

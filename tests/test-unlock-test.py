@@ -2,10 +2,10 @@
 """「解锁测试」回归。
 
 要守住:
-  · 只认看得懂的回应: 说不支持要有依据, 没见过的内容一律「说不准」;
+  · 只认看得懂的回应: 说不支持要有依据, 没见过的内容一律「无法判断」;
   · 每个出口的结果真的是从那个出口来的(真内核 + 两个假出口, 各回各的地区);
   · 一个出口慢或不通, 不拖累别的; 测完不留进程、不留临时目录; 节点密码不落盘;
-  · 每个服务一个图标; 没测成要说没测成, 不能写成「连不上」。
+  · 每个服务一个图标; 没测成要说没测成, 不能写成「无法连接」。
 """
 import gzip
 import importlib.util
@@ -67,40 +67,40 @@ NF = "https://www.netflix.com/%stitle/81280792"
 for name, key, pages, want in (
     ("ChatGPT 支持", "chatgpt", {"cookie_requirements": pg(200, '{"cookie_consent_required": false}'), "trace": TW}, ("支持", "TW")),
     ("ChatGPT 不支持", "chatgpt", {"cookie_requirements": pg(403, '{"error":{"code":"unsupported_country_region_territory"}}'), "trace": HK}, ("不支持", "HK")),
-    ("ChatGPT 被要求人机验证: 说不准", "chatgpt", {"cookie_requirements": CF, "trace": TW}, ("说不准", "TW")),
+    ("ChatGPT 被要求人机验证: 无法判断", "chatgpt", {"cookie_requirements": CF, "trace": TW}, ("无法判断", "TW")),
     ("ChatGPT 问不到地区: 结论照给", "chatgpt", {"cookie_requirements": pg(200, '{"cookie_consent_required": true}')}, ("支持", "")),
     ("ChatGPT 接口没挡、地区不在官方名单里: 不支持", "chatgpt", {"cookie_requirements": pg(200, '{"cookie_consent_required": false}'), "trace": HK}, ("不支持", "HK")),
     ("Claude 接口没挡、地区不在官方名单里: 不支持", "claude", {"v1/models": pg(401, '{"error":{"type":"authentication_error"}}'), "trace": HK}, ("不支持", "HK")),
     ("Claude 支持", "claude", {"v1/models": pg(401, '{"error":{"type":"authentication_error"}}'), "trace": TW}, ("支持", "TW")),
     ("Claude 不支持", "claude", {"v1/models": pg(403, '{"error":{"type":"forbidden","message":"Request not allowed"}}'), "trace": HK}, ("不支持", "HK")),
-    ("Claude 被要求人机验证: 说不准", "claude", {"v1/models": CF, "trace": TW}, ("说不准", "TW")),
+    ("Claude 被要求人机验证: 无法判断", "claude", {"v1/models": CF, "trace": TW}, ("无法判断", "TW")),
     ("Gemini 支持", "gemini", {"gemini": pg(200, 'x,2,1,200,"HKG",y')}, ("支持", "HKG")),
     ("Gemini 不支持", "gemini", {"gemini": pg(200, 'x,2,1,200,"CHN",y')}, ("不支持", "CHN")),
-    ("Gemini 页面里没有地区: 说不准", "gemini", {"gemini": pg(200, "<title>Gemini</title>")}, ("说不准", "")),
+    ("Gemini 页面里没有地区: 无法判断", "gemini", {"gemini": pg(200, "<title>Gemini</title>")}, ("无法判断", "")),
     ("YouTube Premium 支持", "youtube", {"premium": pg(200, '"INNERTUBE_CONTEXT_GL":"HK" Ad-free')}, ("支持", "HK")),
     ("YouTube Premium 不支持", "youtube", {"premium": pg(200, '"GL":"CN" YouTube Premium is not available in your country ad-free')}, ("不支持", "CN")),
-    ("YouTube Premium 认不出: 说不准", "youtube", {"premium": pg(200, '"GL":"HK" 同意 cookie')}, ("说不准", "HK")),
+    ("YouTube Premium 认不出: 无法判断", "youtube", {"premium": pg(200, '"GL":"HK" 同意 cookie')}, ("无法判断", "HK")),
     ("Netflix 支持", "netflix", {"81280792": pg(200, url=NF % "hk-en/")}, ("支持", "HK")),
     ("Netflix 第一部没有、第二部有: 支持", "netflix", {"81280792": pg(404, url=NF % "jp/"), "70143836": pg(200, url=NF % "jp/")}, ("支持", "JP")),
     ("Netflix 不带地区前缀 = 美区", "netflix", {"81280792": pg(200, url=NF % "")}, ("支持", "US")),
-    ("Netflix 只有自制剧", "netflix", {"81280792": pg(404, url=NF % "sg/"), "70143836": pg(404, url=NF % "sg/")}, ("只有自制剧", "SG")),
+    ("Netflix 仅自制剧", "netflix", {"81280792": pg(404, url=NF % "sg/"), "70143836": pg(404, url=NF % "sg/")}, ("仅自制剧", "SG")),
     ("Netflix 不支持", "netflix", {"81280792": pg(403), "70143836": pg(403)}, ("不支持", "")),
-    ("Netflix 出别的状态: 说不准", "netflix", {"81280792": pg(500), "70143836": pg(404)}, ("说不准", "")),
+    ("Netflix 出别的状态: 无法判断", "netflix", {"81280792": pg(500), "70143836": pg(404)}, ("无法判断", "")),
     ("Disney+ 支持", "disney", {"disneyplus": pg(200, '"location":"HK","pageId":"welcome"', "https://www.disneyplus.com/")}, ("支持", "HK")),
     ("Disney+ 不支持", "disney", {"disneyplus": pg(200, '"location":"VN","pageId":"unavailable"', "https://www.disneyplus.com/welcome/unavailable")}, ("不支持", "VN")),
-    ("Disney+ 认不出: 说不准", "disney", {"disneyplus": pg(200, "<html>", "https://www.disneyplus.com/")}, ("说不准", "")),
+    ("Disney+ 认不出: 无法判断", "disney", {"disneyplus": pg(200, "<html>", "https://www.disneyplus.com/")}, ("无法判断", "")),
     ("Prime Video 支持", "prime", {"primevideo": pg(200, '"currentTerritory":"HK"')}, ("支持", "HK")),
     ("Prime Video 不支持", "prime", {"primevideo": pg(200, '"isServiceRestricted":true,"currentTerritory":"CN"')}, ("不支持", "CN")),
-    ("Prime Video 认不出: 说不准", "prime", {"primevideo": pg(200, "<html>")}, ("说不准", "")),
+    ("Prime Video 认不出: 无法判断", "prime", {"primevideo": pg(200, "<html>")}, ("无法判断", "")),
     ("Spotify 支持", "spotify", {"spclient": pg(200, '{"status":130,"country":"HK","is_country_launched":true}')}, ("支持", "HK")),
     ("Spotify 不支持", "spotify", {"spclient": pg(200, '{"status":120,"country":"CN","is_country_launched":false}')}, ("不支持", "CN")),
-    ("Spotify 回的不是 JSON: 说不准", "spotify", {"spclient": pg(502, "<html>")}, ("说不准", "")),
+    ("Spotify 回的不是 JSON: 无法判断", "spotify", {"spclient": pg(502, "<html>")}, ("无法判断", "")),
     ("TikTok 支持", "tiktok", {"tiktok": pg(200, '"region":"JP"', "https://www.tiktok.com/")}, ("支持", "JP")),
     ("TikTok 不支持", "tiktok", {"tiktok": pg(200, '"region":"HK"', "https://www.tiktok.com/hk/notfound")}, ("不支持", "HK")),
-    ("TikTok 认不出: 说不准", "tiktok", {"tiktok": pg(200, "<html>", "https://www.tiktok.com/")}, ("说不准", "")),
+    ("TikTok 认不出: 无法判断", "tiktok", {"tiktok": pg(200, "<html>", "https://www.tiktok.com/")}, ("无法判断", "")),
 ):
     eq(name, judge(key, pages), want)
-eq("每个服务: 连不上就说连不上", {judge(s[0], {}) for s in ut.SITES}, {("连不上", "")})
+eq("每个服务: 连不上就说连不上", {judge(s[0], {}) for s in ut.SITES}, {("无法连接", "")})
 
 # ══ 2. 真内核 + 两个假出口: 结果真的来自那个出口 ═══════════════════════════════════
 KERN = mihomobin.require(lambda m: eq(m, 1, 1), lambda m: eq(m, 0, 1), lambda m: print("[SKIP] " + m))
@@ -203,10 +203,10 @@ if KERN:
     took = time.monotonic() - t0
     ut.subprocess.Popen = real_popen
     eq("真内核: 同一个服务, 两个出口各是各的结果", {k: v for k, v in got.items() if k[1] != "dead" and k[0] != "tiktok"},
-       {("netflix", "hk"): ("支持", "HK"), ("netflix", "us"): ("只有自制剧", "US"), ("claude", "hk"): ("不支持", "HK"),
+       {("netflix", "hk"): ("支持", "HK"), ("netflix", "us"): ("仅自制剧", "US"), ("claude", "hk"): ("不支持", "HK"),
         ("claude", "us"): ("支持", "US"), ("gemini", "hk"): ("支持", "HKG"), ("gemini", "us"): ("支持", "USA")})
-    eq("真内核: 不通的出口写连不上", {v for k, v in got.items() if k[1] == "dead"}, {("连不上", "")})
-    eq("真内核: 磨蹭着跳转再不回的、一点一点慢吐的, 到时限算连不上", {got[("tiktok", x)] for x in ("hk", "us")}, {("连不上", "")})
+    eq("真内核: 不通的出口写连不上", {v for k, v in got.items() if k[1] == "dead"}, {("无法连接", "")})
+    eq("真内核: 磨蹭着跳转再不回的、一点一点慢吐的, 到时限算连不上", {got[("tiktok", x)] for x in ("hk", "us")}, {("无法连接", "")})
     eq("真内核: 慢的不拖累别的, 跳转也不重新计时, 总时长约一个时限", took < ut.WAIT + 2.5, True)
     eq("真内核: 域名原样交给出口去解析", [h for _x, h in SEEN if h.startswith("按 IP")], [])
     cfg = json.loads(sent[0])
@@ -221,10 +221,10 @@ if KERN:
     ut.subprocess.Popen = real_popen
     eq("WDA 开着: 临时内核照正在用的内核那样解析", json.loads(sent[0]).get("dns"), dns)
     eq("测完: 临时目录收干净, 进程不在了", (os.listdir(work), os.path.exists(f"/proc/{pids[0]}")), ([], False))
-    eq("内核里没有的出口: 说不准, 不说成连不上; 别的照测", ut.run([("claude", "没有的"), ("claude", "us")], LIVE),
-       {("claude", "没有的"): ("说不准", ""), ("claude", "us"): ("支持", "US")})
+    eq("内核里没有的出口: 无法判断, 不说成连不上; 别的照测", ut.run([("claude", "没有的"), ("claude", "us")], LIVE),
+       {("claude", "没有的"): ("无法判断", ""), ("claude", "us"): ("支持", "US")})
     os.unlink(B + "/mihomo")
-    Path(B, "mihomo").write_text("#!/bin/sh\ncat > /dev/null\nexit 1\n")      # 收完配置再退, 不然走的是「没收下配置」那条
+    Path(B, "mihomo").write_text("#!/bin/sh\ncat > /dev/null\nexit 1\n")      # 收完配置再退, 不然走的是「未接受配置」那条
     os.chmod(B + "/mihomo", 0o755)
     try:
         ut.run([("claude", "hk")], LIVE)
@@ -249,7 +249,7 @@ Path(bot.MIHOMO_CFG).write_text(json.dumps({"proxies": [{"name": "hk"}, {"name":
 said, jobs = [], []
 bot.edit = lambda chat, mid, text, kb=None: said.append((text, kb))
 bot.run_bg = lambda chat, fn: fn()
-ANS = {("netflix", "hk"): ("支持", "HK"), ("netflix", "us"): ("只有自制剧", "US"), ("netflix", "DIRECT"): ("连不上", "")}
+ANS = {("netflix", "hk"): ("支持", "HK"), ("netflix", "us"): ("仅自制剧", "US"), ("netflix", "DIRECT"): ("无法连接", "")}
 
 
 def fake(js, live):
@@ -279,7 +279,7 @@ eq("测试全部: 写结果、地区、出口; 故障组写明此刻选中的成
 eq("再打开页面: 上次的结果还在", "Netflix: 支持 · HK(grp → hk)" in tap("ulk")[0], True)
 text, kb = tap("ulk:netflix")
 eq("单个服务: 每个出口测一次, 现在走的排第一", jobs[0], [("netflix", "hk"), ("netflix", "DIRECT"), ("netflix", "us")])
-eq("单个服务: 并排写出来", text.split("\n")[1:4], ["hk: 支持 · HK(现在走这个)", "jp: 连不上", "us: 只有自制剧 · US"])
+eq("单个服务: 并排写出来", text.split("\n")[1:4], ["hk: 支持 · HK(当前出口)", "jp: 无法连接", "us: 仅自制剧 · US"])
 eq("单个服务: 能直接去选出口", [b["callback_data"] for r in kb["inline_keyboard"] for b in r], ["ulk:netflix", "appk:netflix", "ulk"])
 
 
@@ -289,14 +289,14 @@ def line(name):
 
 
 ROUTE["www.netflix.com"] = "us"
-eq("换了出口: 新出口测过, 列表直接显示新出口的结果", line("Netflix"), "Netflix: 只有自制剧 · US(us) 时刻")
+eq("换了出口: 新出口测过, 列表直接显示新出口的结果", line("Netflix"), "Netflix: 仅自制剧 · US(us) 时刻")
 ROUTE["chatgpt.com"] = "hk"
 eq("换了出口: 新出口没测过就是待检测, 不拿旧出口的结果顶着", (line("ChatGPT"), jobs), ("ChatGPT: 待检测(hk)", []))
 ROUTE["chatgpt.com"] = "us"
 eq("换回来: 之前的结果还在", line("ChatGPT"), "ChatGPT: 支持 · JP(us) 时刻")
 ROUTE["www.netflix.com"] = "grp"
 bot.clash_get = lambda p: {"now": "us"}
-eq("故障组自己换了成员: 跟着换", line("Netflix"), "Netflix: 只有自制剧 · US(grp → us) 时刻")
+eq("故障组自己换了成员: 跟着换", line("Netflix"), "Netflix: 仅自制剧 · US(grp → us) 时刻")
 bot.clash_get = lambda p: (_ for _ in ()).throw(OSError("没在运行"))
 eq("内核没在运行: 页面照样打开", line("Netflix"), "Netflix: 待检测(grp)")
 bot.clash_get = lambda p: {"now": "hk"}
@@ -325,8 +325,8 @@ eq("分流管理里的按钮带图标", [b["text"] for r in bot._nav("rule")[1][
 ut.run = lambda js, live: (_ for _ in ()).throw(RuntimeError("s3cret"))
 before = dict(bot._unlock_last)
 text, _ = tap("ulk:all")
-eq("没测成: 说没测成, 不带异常正文, 旧结果不动", (text.startswith("没测成"), "s3cret" in text, bot._unlock_last == before), (True, False, True))
-eq("不认识的服务: 不测", (tap("ulk:没这个")[0][:6], jobs), ("没有这个服务", []))
+eq("没测成: 说没测成, 不带异常正文, 旧结果不动", (text.startswith("测试未完成"), "s3cret" in text, bot._unlock_last == before), (True, False, True))
+eq("不认识的服务: 不测", (tap("ulk:没这个")[0][:5], jobs), ("服务不存在", []))
 
 print(f"\n通过 {PASS[0]}, 失败 {FAIL[0]}")
 sys.exit(1 if FAIL[0] else 0)

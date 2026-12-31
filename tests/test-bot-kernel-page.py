@@ -105,14 +105,14 @@ c = cbs(kb)
 check("krn_auto_off" in c and "krn_pin" in c and "krn_up" not in c, "自动开 + 装着上游版 + 已是最新: 关自动 / 改回跟发布, 不给换核")
 check(not any(x.startswith("krn_rev") for x in c),
       "没有「留在跟上游里换回钉死版」的入口(开着自动时第二天就会被换回上游)")
-check("自动: 开" in text and "跟随记录" in text, "文案: 自动开、来源是跟随记录")
+check("自动更换: 已开启" in text and "跟随记录" in text, "文案: 自动开、来源是跟随记录")
 KV.update(installed="<b>x</b>")
 text, kb = bot.kernel_page()
 check("<b>x</b>" not in text and "&lt;b&gt;" in text, "CLI 输出里的值进 HTML 前做了转义")
 check("BAD-KEY" not in text and "junk" not in text, "kv 解析只收 小写键=值 的行")
 RC[0] = 1
 text, kb = bot.kernel_page()
-check("读不到内核状态" in text and kb is bot.OPS_BACK, "status 失败 → 说读不到, 返回运维")
+check("无法读取内核状态" in text and kb is bot.OPS_BACK, "status 失败 → 说无法读取, 返回运维")
 RC[0] = 0
 
 print()

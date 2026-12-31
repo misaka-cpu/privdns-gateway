@@ -149,13 +149,13 @@ print("══ 4. 点的那一刻再核一次: 已经是目标平台(且不是推
 RUNS.clear()
 PLAT[0], GUESSED[0] = "ios", False
 bot._handle_cb_inner(1, 2, "plat_ios_ok")
-check(not RUNS and "已经是 iOS" in EDITS[-1][0], "旧消息上的「切到 iOS」在已是 iOS 时点: 不跑, 说已经是")
+check(not RUNS and "当前已是 iOS 平台" in EDITS[-1][0], "旧消息上的「切到 iOS」在已是 iOS 时点: 不跑, 说已经是")
 bot._handle_cb_inner(1, 2, "plat_ios")
-check(not RUNS and "已经是 iOS" in EDITS[-1][0] and "plat_ios_ok" not in cbs(EDITS[-1][1]),
+check(not RUNS and "当前已是 iOS 平台" in EDITS[-1][0] and "plat_ios_ok" not in cbs(EDITS[-1][1]),
       "旧消息上的「切到 iOS」确认页入口: 也不再给确认按钮")
 PLAT[0] = "android"
 bot._handle_cb_inner(1, 2, "plat_android_ok")
-check(not RUNS and "已经是 Android" in EDITS[-1][0], "已是 Android 时点「确认切到 Android」: 不跑")
+check(not RUNS and "当前已是 Android 平台" in EDITS[-1][0], "已是 Android 时点「确认切到 Android」: 不跑")
 GUESSED[0] = True
 bot._handle_cb_inner(1, 2, "plat_android_ok")
 check(RUNS and RUNS[-1][3:5] == ["platform", "android"], "推测的 Android 上「确认是 Android」: 照跑(这正是确认)")
