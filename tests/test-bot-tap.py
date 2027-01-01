@@ -242,8 +242,7 @@ for tz in ("UTC", "Asia/Shanghai", "America/Los_Angeles"):
     bot.time.time = real_time
 eq("服务器设成什么时区都一样, 跨天也对", got, [("01-01", "00:11:38")] * 3)
 src = (ROOT / "deploy/bot/pdg-bot.py").read_text(encoding="utf-8")
-eq("给人看的时刻没有漏掉的(剩下两处是备份的文件名)", re.findall(r'.*time\.strftime\(.*', src),
-   [x for x in re.findall(r'.*time\.strftime\(.*', src) if "pdg-backup-" in x or "return time.strftime(fmt, time.gmtime(" in x])
+eq("给人看的时刻没有漏掉的(备份的文件名也是)", (len(re.findall(r"time\.strftime\(", src)), src.count('"pdg-backup-" + _bj("%Y%m%d-%H%M")')), (1, 2))
 
 # ══ 5. 停一会儿再点 ═══════════════════════════════════════════════════════
 # 有的 VPS 自带 nf_conntrack_tcp_timeout_established=30: 安静 30 秒, 连接就被忘掉, 点击进不来。

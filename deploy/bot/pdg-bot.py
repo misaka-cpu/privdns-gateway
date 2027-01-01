@@ -5937,7 +5937,7 @@ def _handle_cb_inner(chat, mid, data, uid=None):
     if data == "backup":
         edit(chat, mid, "正在打包配置…", OPS_BACK)
         try:
-            fn = "pdg-backup-" + time.strftime("%Y%m%d-%H%M") + ".tar.gz"
+            fn = "pdg-backup-" + _bj("%Y%m%d-%H%M") + ".tar.gz"
             send_document(chat, fn, backup_blob(),
                           "💾 配置备份(含出口密码/uuid, 请妥善保存)。\n恢复: 点「♻️ 恢复」后把此文件发回。")
             edit(chat, mid, "✅ 备份已发送(见上一条)。", MENU)
@@ -6117,7 +6117,7 @@ def handle_text(chat, text, mid=None, uid=None):
             # backup_blob 会在"记录与盘上对不上"时 fail-closed(见 _ios_backup_members),
             # 那条消息正是用户唯一能据以行动的东西, 不能让它变成一次静默失败。
             try:
-                send_document(chat, "pdg-backup-" + time.strftime("%Y%m%d-%H%M") + ".tar.gz",
+                send_document(chat, "pdg-backup-" + _bj("%Y%m%d-%H%M") + ".tar.gz",
                               backup_blob(), "💾 配置备份")
             except Exception as e:  # noqa: BLE001
                 send_plain(chat, "备份失败: %s" % e)
