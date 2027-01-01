@@ -99,7 +99,7 @@ if SVM in msg:
     bad("`tailscale down` 之后仍把 src_valid_mark=1 报成残留 —— 装着时它本来就该是 1")
 else:
     ok("`tailscale down` 之后不把 src_valid_mark=1 当残留")
-if "卸载残留" in msg and "没有" not in msg:
+if "卸载残留" in msg and "不是卸载残留" not in msg:
     bad("`tailscale down` 被描述成了卸载残留: %r" % msg)
 else:
     ok("`tailscale down` 没有被描述成卸载残留")

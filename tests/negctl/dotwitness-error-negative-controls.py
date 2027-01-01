@@ -46,9 +46,8 @@ def sha(p):
 
 WCROOT = tmpguard.mkdtemp(prefix="pdg-dwenc-")
 WC = os.path.join(WCROOT, "wc")
-for rel in (TARGET, TEST):
-    os.makedirs(os.path.join(WC, os.path.dirname(rel)), exist_ok=True)
-    shutil.copy2(os.path.join(REPO, rel), os.path.join(WC, rel))
+for rel in ("tests", "deploy", "lib"):       # 整棵拷: 测试从共享入口读 pdg.sh 加 lib/pdg/ 各段, 只拷两个文件基线就起不来
+    shutil.copytree(os.path.join(REPO, rel), os.path.join(WC, rel), symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
 PRISTINE = open(os.path.join(WC, TARGET), "rb").read()
 MODE = os.stat(os.path.join(WC, TARGET)).st_mode & 0o777
 BASE_SHA = sha(os.path.join(REPO, TARGET))
@@ -71,7 +70,7 @@ def run_test():
 
 print("── 基线: 理由齐全时必须全绿 ──")
 BASE_FAILS, BASE_OK, base_out = run_test()
-if BASE_FAILS or "Traceback" in base_out:
+if BASE_FAILS or not BASE_OK or "Traceback" in base_out:
     bad("基线不干净(%d 条), 后面每格都无从判断" % len(BASE_FAILS))
     print("\n".join("      " + x for x in BASE_FAILS[:3]))
     sys.exit(1)

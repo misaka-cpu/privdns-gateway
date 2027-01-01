@@ -67,13 +67,8 @@ CELLS = [
      "              usr/local/bin/mihomo",
      "test-update-mosdns-binary.sh", "快照"),
 
-    ("版本漂移又变回「拒绝更新」", PDG,
-     '  if [[ "$rc" == 5 ]]; then', '  if false; then',
-     "test-update-mosdns-preflight.sh", "自报版本不符"),
-
-    ("篡改形态被顺手放行", PDG,
-     '  if [[ "$rc" == 5 ]]; then', '  if [[ "$rc" == 5 || "$rc" == 6 ]]; then',
-     "test-update-mosdns-preflight.sh", "摘要不符"),
+    # 原来这里还有两格盯「版本漂移放行 / 篡改拒绝」的区分。那个区分已经取消: 摘要不符一律拒绝, 不再看自报的版本;
+    # 新的契约由 mosdns-preflight-negative-controls.py 盯着。
 
     ("换版排到了 doctor 自检门之后", PDG,
      "  if ! _update_mosdns_binary; then\n    c_y \"mosdns 二进制更新失败, 回滚到更新前快照…\"; cmd_rollback --dir \"$snap_dir\" --git \"$pre_sha\"; return 1\n  fi\n",

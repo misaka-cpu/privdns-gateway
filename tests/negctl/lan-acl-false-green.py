@@ -101,8 +101,8 @@ ok("收到 RST → fail(包到达了对端)") if st == "fail" else bad("RST 判�
 # ── 三、没有已知存活的 canary 时, 整项就该是"未验证" ────────────────────────
 # 判据不能只看某一次 connect 的结果, 它必须知道"我这次量的东西有没有校准物"。
 st, _n, msg = run(socket.timeout())
-if st == "warn" and ("canary" in msg or "校准" in msg or "已知存活" in msg or "对照" in msg):
-    ok("说明里点出了缺少校准物(canary/对照)这个根因")
+if st == "warn" and "可能本来就没有设备" in msg and "没有收紧时结果也一样" in msg:
+    ok("说明里点出了根因: 那个地址可能本来就没有设备, 没有收紧时结果也一样")
 else:
     bad("没有说清'为什么无结论' —— 用户不知道要补什么: %r" % msg)
 
