@@ -477,28 +477,27 @@ def classify(meta, inputs):
     界限就不是靠自觉维持的。
     """
     if not meta:
-        return REQUIRED, ["还没有生成过受管描述文件"]
+        return REQUIRED, ["尚未生成描述文件"]
     reasons, level = [], NONE
     if meta.get("migration_pending"):
         level = REQUIRED
-        reasons.append("正在从旧的随机身份迁移: 必须先删掉手机上那份旧描述文件, 再装新的")
+        reasons.append("请先在 iPhone 上删除旧的描述文件，再安装新的")
     retired = meta.get("retired_revision")
     if retired is not None and not meta.get("current"):
         # 说"还没有生成过"是假话: 生成过, 而且那一版现在还装在用户手机上 —— 只是它嵌着
         # 一张已经退役的根证书, 我们不再留着它、也不再发它。两件要做的事都得说出来。
         return REQUIRED, reasons + [
-            "位置改写(WLOC)已退役: 第 %d 版描述文件里嵌着已退役的根证书, 已不再保留。"
-            "请重新生成一份(新的不含根证书), 并到 iPhone「设置 → 通用 → 关于本机 → "
-            "证书信任设置」里取消对 PrivDNS Gateway MITM CA 的信任" % retired]
+            "第 %d 版描述文件包含已停用的根证书，已不再保留。请重新生成，并在 iPhone「设置 → 通用 → 关于本机 "
+            "→ 证书信任设置」中关闭 PrivDNS Gateway MITM CA" % retired]
     if not meta.get("current"):
-        reasons.append("还没有生成过受管描述文件")
+        reasons.append("尚未生成描述文件")
         return REQUIRED, reasons
     for k, lv, ov, nv in diff_fields(meta["current"].get("inputs"), inputs):
         if LEVEL_ORDER[lv] > LEVEL_ORDER[level]:
             level = lv
         reasons.append("%s 已变化" % FIELD_LABEL.get(k, k))
     if level == NONE and not reasons:
-        reasons.append("网关配置与已生成版本一致")
+        reasons.append("配置没有变化")
     return level, reasons
 
 
@@ -1736,7 +1735,7 @@ def status_lines(meta, inputs=None, art_root=None):
     """
     out = []
     if not meta or not meta.get("current"):
-        return ["还没有生成过受管描述文件。"]
+        return ["尚未生成描述文件。"]
     cur = meta["current"]
     out.append("当前版本: 第 %d 版(生成于 %s)" % (cur["revision"], cur["generated_at"]))
     out.append("上次发送: %s" % (cur.get("sent_at") or "尚未通过本机发送过"))
@@ -1930,7 +1929,7 @@ def main(argv=None):
             # 用户据此会以为刚才真出过问题。
             meta = load()
             if not meta or not meta.get("current"):
-                sys.stderr.write("还没有生成过受管描述文件, 没有可复原的对象。\n")
+                sys.stderr.write("尚未生成描述文件，没有可复原的内容。\n")
                 return 4
             st, detail = artifact_health(meta, "current")
             if st == HEALTHY:

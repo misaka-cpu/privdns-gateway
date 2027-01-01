@@ -221,7 +221,7 @@ def doctor_with(enabled, complete):
 
 
 r = doctor_with(enabled=False, complete=False)
-if r and r[0] == "warn" and ("无结论" in r[2] or "不完整" in r[2]):
+if r and r[0] == "warn" and ("无法判断" in r[2] and "未启用" in r[2]):
     ok("doctor: 停用 + 闭包不完整 → WARN 且明说(%s)" % r[2][:44])
 else:
     bad("doctor: 停用 + 闭包不完整应 WARN + 无结论, 实得 %r" % (r,))

@@ -136,7 +136,7 @@ def load_state():
     except PermissionError:
         raise KFUnreadable("没有权限读 %s(要 root)" % STATE)
     except OSError as e:
-        raise KFError("读不到 %s(%s)" % (STATE, e.strerror or e.errno))
+        raise KFError("无法读取 %s（%s）" % (STATE, e.strerror or e.errno))
     try:
         d = json.loads(raw)
     except ValueError:
@@ -319,7 +319,7 @@ def fetch_release(arch, tag=None):
     except KFError:
         raise
     except Exception as e:  # noqa: BLE001  连不上 / 超时 / 404 / 不是 JSON, 一律判不出来
-        raise KFError("查不到上游版本(%s)" % (getattr(e, "code", None) or type(e).__name__))
+        raise KFError("无法获取官方版本（%s）" % (getattr(e, "code", None) or type(e).__name__))
     if not isinstance(data, dict):
         raise KFError("上游应答不是对象")
     t = data.get("tag_name")
@@ -328,7 +328,7 @@ def fetch_release(arch, tag=None):
     if tag is not None and t != tag:
         raise KFError("问的是 %s, 上游答的是 %s" % (tag, t))
     if data.get("prerelease") is not False or data.get("draft") is not False:
-        raise KFError("%s 是预发布或草稿(prerelease=%r draft=%r) —— 不跟"
+        raise KFError("%s 是预发布或草稿版本（prerelease=%r draft=%r），未更换"
                       % (t, data.get("prerelease"), data.get("draft")))
     pub = data.get("published_at")
     if not isinstance(pub, str) or not TIME_RE.match(pub):
@@ -339,7 +339,7 @@ def fetch_release(arch, tag=None):
         raise KFError("%s 里找不到恰好一个 %s(找到 %d 个)" % (t, name, len(hits)))
     m = DIGEST_RE.match(hits[0].get("digest") or "")
     if not m:
-        raise KFError("%s 没有 sha256 asset digest —— 没有交叉证据, 不换" % name)
+        raise KFError("官方未提供文件摘要，无法校验，未更换")
     return {"tag": t, "asset": name,
             "url": "https://github.com/%s/releases/download/%s/%s" % (UPSTREAM, t, name),
             "archive_sha256": m.group(1), "published_at": pub}
@@ -354,16 +354,15 @@ def guard(pin, target, installed=""):
     已是 target → SAME; 低于发布钉值 / 跨大版本 / 形态不对 → REFUSE。"""
     p, t = parse_ver(pin), parse_ver(target)
     if not p:
-        return GUARD_REFUSE, "读不出发布钉值版本(%r)" % pin
+        return GUARD_REFUSE, "无法识别指定版本（%r）" % pin
     if not t:
         return GUARD_REFUSE, "目标版本形态不对(%r)" % target
     if installed and installed == target:
         return GUARD_SAME, "已是 %s" % target
     if t < p:
-        return GUARD_REFUSE, "%s 低于发布钉值 %s —— 跟上游只往上走, 不降级" % (target, pin)
+        return GUARD_REFUSE, "%s 低于指定版本 %s，不会降级" % (target, pin)
     if t[0] != p[0]:
-        return GUARD_REFUSE, ("%s 跨了大版本(钉值是 %s) —— 大版本可能改配置语义, 不自动换, "
-                              "要等项目适配后随发布走" % (target, pin))
+        return GUARD_REFUSE, ("%s 是新的大版本（指定版本为 %s），配置可能不兼容，需等待本项目适配" % (target, pin))
     return GUARD_OK, "可以换到 %s" % target
 
 
@@ -426,12 +425,12 @@ def accept(bin_path, pin):
     try:
         got = _sha256(bin_path)
     except OSError as e:
-        return False, "", "读不到 %s(%s)" % (bin_path, e.strerror or e.errno)
+        return False, "", "无法读取 %s（%s）" % (bin_path, e.strerror or e.errno)
     if got != sha:
         return False, "", "内容与本机记录不一致(实得 %s…, 记录 %s…)" % (got[:12], sha[:12])
     sv = _self_version(bin_path)
     if sv != ver:
-        return False, "", "自报版本 %s 与本机记录 %s 不符" % (sv or "读不出", ver)
+        return False, "", "当前版本 %s 与本机记录 %s 不一致" % (sv or "未知", ver)
     return True, ver, ""
 
 
@@ -528,7 +527,7 @@ def phone_cfg(live):
     """现网配置 → 隔离环境里用的最小配置(替身出口的端口进去之后再填)。嗅探那一段原样照搬: 要验的就是「新内核 + 这台机器的嗅探设置」。"""
     sn = live.get("sniffer") if isinstance(live, dict) else None
     if not isinstance(sn, dict) or sn.get("enable") is not True:
-        raise PCEnv("现在的内核配置里没有开嗅探")
+        raise PCEnv("当前的内核配置未开启嗅探")
     have = live.get("rule-providers") if isinstance(live.get("rule-providers"), dict) else {}
     rps = {}
     for key in ("force-domain", "skip-domain"):
@@ -538,7 +537,7 @@ def phone_cfg(live):
             for name in item[len("rule-set:"):].split(","):
                 rp = have.get(name)
                 if not isinstance(rp, dict) or rp.get("type") != "inline":
-                    raise PCEnv("嗅探设置引用的规则集 %s 不是内联的, 隔离环境里取不到" % name)
+                    raise PCEnv("嗅探设置引用的规则集 %s 不是内联的，无法在测试环境中使用" % name)
                 rps[name] = rp
     return {"redir-port": PC_REDIR, "bind-address": "*", "allow-lan": True, "mode": "rule", "ipv6": False,
             "log-level": "warning", "external-controller": "", "find-process-mode": "off",
@@ -646,7 +645,7 @@ def _pc_inner(work, binp):
         try:
             p = subprocess.Popen([binp, "-d", home, "-f", cfg], stdin=subprocess.DEVNULL, stdout=lf, stderr=lf)
         except OSError as e:
-            r["log"] = "起不来: " + type(e).__name__
+            r["log"] = "启动失败: " + type(e).__name__
             return r
         end = time.monotonic() + PC_START_S
         while time.monotonic() < end and p.poll() is None and not r["up"]:
@@ -689,25 +688,25 @@ def _pc_run(binp, cfg, work):
         try:
             p = subprocess.run(cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, env=env, timeout=PC_RUN_S)
         except subprocess.TimeoutExpired:
-            return False, "%d 秒内没跑完" % PC_RUN_S
+            return False, "%d 秒内未完成测试" % PC_RUN_S
         except OSError as e:
-            raise PCEnv("建不出隔离的网络环境(unshare: %s)" % type(e).__name__) from None
+            raise PCEnv("无法创建测试环境（unshare: %s）" % type(e).__name__) from None
     try:
         r = json.loads(p.stdout.strip().split("\n")[-1])
     except ValueError:
-        raise PCEnv("建不出隔离的网络环境(%s)" % ((p.stderr.strip().split("\n")[-1] or "没有输出")[:160])) from None
+        raise PCEnv("无法创建测试环境（%s）" % ((p.stderr.strip().split("\n")[-1] or "没有输出")[:160])) from None
     if r["env"]:
-        raise PCEnv("隔离的网络环境没搭起来(%s)" % r["env"])
+        raise PCEnv("无法创建测试环境（%s）" % r["env"])
     tail = "(%s)" % r["log"] if r["log"] else ""
     if not r["up"]:
-        return False, "在隔离环境里没起来" + tail
+        return False, "无法启动" + tail
     if not (r["before"] and all(r["before"])):
-        return False, "接不住手机代理那种连接, 一开始就不通" + tail
+        return False, "无法处理手机代理连接" + tail
     # 不发数据的连接没被关掉 = 失败计数没被喂到, 后面通不通都说明不了什么 —— 不当成通过。
     if r["closed"] != PC_SILENT:
-        return False, "对不发数据的连接处理方式变了(%d 条里只关掉 %d 条), 这项测不出结果" % (PC_SILENT, r["closed"])
+        return False, "对空闲连接的处理方式有变化（%d 条中只关闭了 %d 条），无法测试" % (PC_SILENT, r["closed"])
     if not (r["after"] and all(r["after"])):
-        return False, "在 %d 条不发数据的连接之后, 手机代理那种连接就不通了" % PC_SILENT
+        return False, "建立 %d 条空闲连接后，手机代理连接中断" % PC_SILENT
     return True, ""
 
 
@@ -724,23 +723,23 @@ def _phonecheck(new, old, cfg):
         with open(cfg, encoding="utf-8") as f:
             live = json.load(f)
     except (OSError, ValueError):
-        return 1, "现在的内核配置读不出"
+        return 1, "无法读取当前的内核配置"
     work = os.path.dirname(os.path.abspath(new))
     try:
         mini, why = phone_cfg(live), ""
         for _ in range(2):
             good, why = _pc_run(new, mini, work)
             if good:
-                return 0, "手机代理那种连接: 新内核过得了"
+                return 0, "新内核已通过手机代理连接测试"
         for _ in range(2):
             good, owhy = _pc_run(old, mini, work)
             if good:
-                return 3, "新内核%s; 现在这份内核没有这个问题" % why
-        return 1, "新内核和现在这份都过不了, 分不清是不是新版的问题。新内核%s; 现在这份%s" % (why, owhy)
+                return 3, "新内核%s；当前内核没有这个问题" % why
+        return 1, "新内核与当前内核均未通过测试，无法判断是否为新版本的问题。新内核%s；当前内核%s" % (why, owhy)
     except PCEnv as e:
         return 1, str(e)
     except OSError as e:                      # 临时目录建不出 / 写满了
-        return 1, "临时文件写不成(%s)" % (e.strerror or type(e).__name__)
+        return 1, "无法写入临时文件（%s）" % (e.strerror or type(e).__name__)
 
 
 def notify(text):
@@ -760,9 +759,9 @@ def notify(text):
 
 # ── 状态展示 ──────────────────────────────────────────────────────────────────
 MODE_TXT = {"pinned": "跟发布", "upstream": "跟上游"}
-SRC_TXT = {"pin": "发布钉值", "upstream": "跟随记录(上游)", "unknown": "⚠️ 与钉值和本机记录都对不上"}
-VERDICT_TXT = {"upgrade": "可以换", "same": "已是最新", "below_pin": "低于发布钉值",
-               "major": "跨大版本, 不换", "refuse": "不换", "error": "查不到"}
+SRC_TXT = {"pin": "指定版本", "upstream": "官方版本", "unknown": "⚠️ 来源未知"}
+VERDICT_TXT = {"upgrade": "可以换", "same": "已是最新", "below_pin": "低于指定版本",
+               "major": "跨大版本, 不换", "refuse": "不换", "error": "无法获取"}
 
 
 def status(pin, installed, source, online=False, arch="", kv=False):
@@ -796,11 +795,11 @@ def status(pin, installed, source, online=False, arch="", kv=False):
             out["verdict"], out["verdict_why"] = "error", str(e)
     if kv:
         return "".join("%s=%s\n" % (k, str(v).replace("\n", " ")) for k, v in out.items())
-    lines = ["内核跟随: %s%s" % (MODE_TXT.get(out["mode"], "⚠️ 记录读不出"),
+    lines = ["内核跟随: %s%s" % (MODE_TXT.get(out["mode"], "⚠️ 无法读取记录"),
                                   "(自动: 开)" if out["mode"] == "upstream" and out["auto"] == "on" else
                                   ("(自动: 关)" if out["mode"] == "upstream" else "")),
              "已装: %s(%s)" % (installed or "?", SRC_TXT.get(source, source)),
-             "发布钉值: %s" % pin]
+             "指定版本: %s" % pin]
     if out.get("state_error"):
         lines.append("⚠️ " + out["state_error"])
     if out.get("last"):
@@ -810,7 +809,7 @@ def status(pin, installed, source, online=False, arch="", kv=False):
             lines.append("上游最新稳定版: %s(发布于 %s) → %s" % (
                 out["latest"], out["latest_published"], VERDICT_TXT.get(out["verdict"], out["verdict"])))
         else:
-            lines.append("上游最新稳定版: 查不到(%s)" % out.get("verdict_why", ""))
+            lines.append("上游最新稳定版: 无法获取（%s）" % out.get("verdict_why", ""))
     return "\n".join(lines) + "\n"
 
 
@@ -894,11 +893,11 @@ def main(argv=None):
                 if not isinstance(d, dict):
                     raise ValueError
             except (OSError, ValueError):
-                print("体检结果读不出")
+                print("无法读取自检结果")
                 return 2
             if has_baseline(d):
                 return 0
-            print("换核前的体检没有一项是好的(%s), 无从对照" % "、".join("%s=%s" % kv for kv in sorted(d.items())))
+            print("更换前的自检均未通过（%s），无法比较" % "、".join("%s=%s" % kv for kv in sorted(d.items())))
             return 1
         if o.cmd == "due":
             return 0 if due(o.published_at, o.days) else 3
@@ -914,7 +913,7 @@ def main(argv=None):
                 if not isinstance(b, dict) or not isinstance(af, dict):
                     raise ValueError
             except (OSError, ValueError):
-                print("体检结果读不出")
+                print("无法读取自检结果")
                 return 2
             reg = compare(b, af)
             if reg:

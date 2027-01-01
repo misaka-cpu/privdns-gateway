@@ -72,9 +72,9 @@ report.os = types.SimpleNamespace(
     open=lambda p, *a, **k: os.open(os.path.join(TMP, os.path.basename(p)), *a, **k),
     fdopen=os.fdopen, O_WRONLY=os.O_WRONLY, O_CREAT=os.O_CREAT, O_TRUNC=os.O_TRUNC)
 DOCTOR = json.dumps([
-    {"level": "warn", "check": "分流优先级", "detail": "有 2 条域名规则被你自己**更靠前**的另一条规则抢先匹配, 当前无法生效(不是自动规则): "
-     "secret-site.example 本该走 hk, 实际走 DIRECT; .nas-home.example.net 本该走 hk, 实际走 DIRECT。删掉其中一条即可。"},
-    {"level": "fail", "check": "内网面板: 反代路由对账", "detail": "上游对不上: nas-home.example.net(反代→http://192.168.100.10:80, 表→http://192.168.100.11:80)。跑 sudo pdg lan render 后重启 pdg-lan。"},
+    {"level": "warn", "check": "分流优先级", "detail": "2 条域名规则未生效，已被其他自定义规则优先匹配: "
+     "secret-site.example 应使用 hk，实际使用 DIRECT；.nas-home.example.net 应使用 hk，实际使用 DIRECT。请删除其中一条。"},
+    {"level": "fail", "check": "内网面板: 反代路由对账", "detail": "上游地址不一致: nas-home.example.net（反代为 http://192.168.100.10:80，面板表为 http://192.168.100.11:80）。请运行 sudo pdg lan render，然后重启 pdg-lan。"},
     {"level": "ok", "check": "国内解析", "detail": "www.qq.com → 203.0.113.80; 见 docs/design-lan-panels.md, lib/versions.sh, geosite_cn.txt"}],
     ensure_ascii=False, indent=2)
 
@@ -122,7 +122,7 @@ t("整份报告(--redact-ip): 监听端口那段照旧", "监听 10.9.8.1:7893" 
 t("整份报告(--redact-ip): 主机名一处都没有(开头与每行日志)", "my-gateway" not in body, [l for l in body.splitlines() if "my-gateway" in l][:2])
 t("整份报告(--redact-ip): 公网与链路本地 IPv6 都盖住, [::] 照旧", "fe80" not in body and "[::]:853" in body, body[-400:])
 t("自检段: 两类点名都盖住, 其余读得懂", all(w in body for w in (
-    "[REDACTED_DOMAIN] 本该走 hk, 实际走 DIRECT", "[REDACTED_DOMAIN](反代→http://192.168.100.10:80, 表→http://192.168.100.11:80)", "分流优先级")), body[:900])
+    "[REDACTED_DOMAIN] 应使用 hk，实际使用 DIRECT", "[REDACTED_DOMAIN]（反代为 http://192.168.100.10:80，面板表为 http://192.168.100.11:80）", "分流优先级")), body[:900])
 t("自检段: 探测目标与文件名照旧", all(w in body for w in ("www.qq.com →", "design-lan-panels.md", "versions.sh", "geosite_cn.txt")), body[:900])
 
 
@@ -187,7 +187,7 @@ def G(s):
 for name, args in (("默认模式", ()), ("--full", ("--full",)), ("--full 压过 --redact-ip(仅本机看)", ("--full", "--redact-ip"))):
     b = collect(*args)
     t(name + ": 日志段、自检段、主机名都照旧", G(LINES["mihomo 按域名连不上"]) in b and G(LINES["mosdns 没解析出来"]) in b
-      and "主机: my-gateway" in b and "secret-site.example 本该走 hk" in b and "2001:db8:5::9" in b, b[:300])
+      and "主机: my-gateway" in b and "secret-site.example 应使用 hk" in b and "2001:db8:5::9" in b, b[:300])
 
 print("────────────────────────────────────────")
 print("通过 %d, 失败 %d" % (P[0], F[0]))

@@ -426,7 +426,7 @@ table inet filter {
 
     checks.nftscan.scan = lambda conf=None: ([], False)
     lvl, _, detail = checks.check_nft_input_chains()
-    assert lvl == "warn" and "读不到" in detail, (lvl, detail)
+    assert lvl == "warn" and "无法读取" in detail, (lvl, detail)
     ok("doctor: 读不到运行 ruleset → warn(不谎报 ok)")
 
     # warn 得让人知道下一步做什么: 非 root 就直说重跑一次 sudo, 别只丢一句"读不到"

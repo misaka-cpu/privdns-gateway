@@ -100,10 +100,10 @@ run ok_green android ios --notify
 [[ "$LEFT" == 0 ]] && ok "临时日志收尾删掉了" || bad "临时目录里留了 $LEFT 个文件"
 run ok_warn ios android --notify
 [[ "$RC" == 0 && "$NCOUNT" == 1 && "$NOTE" == *"Android"*"(原 iOS)"* && "$NOTE" == *"私密 DNS"* \
-   && "$NOTE" == *"⚠️ 切换后自检 0 失败 / 2 警告, 点「🩺 自检」看。" ]] \
+   && "$NOTE" == *"⚠️ 切换后自检 0 失败 / 2 警告，请点击「🩺 自检」查看。" ]] \
   && ok "切到 Android 成功但自检有警告: 文案带私密 DNS 与「0 失败 / 2 警告」" || bad "rc=$RC n=$NCOUNT: $NOTE"
 run ok_nodoc android ios --notify
-[[ "$RC" == 0 && "$NCOUNT" == 1 && "$NOTE" == *"内网卡段。" ]] && ok "没有自检输出时不编造自检结论" || bad "$NOTE"
+[[ "$RC" == 0 && "$NCOUNT" == 1 && "$NOTE" == *"检查内网卡段。" ]] && ok "没有自检输出时不编造自检结论" || bad "$NOTE"
 
 run ok_clobber android ios --notify
 [[ "$RC" == 0 && "$NCOUNT" == 1 && "$NOTE" == "✅ <b>gw</b> 手机平台已切到 <b>iOS</b>(原 Android)。"*"切换后自检全部正常。" ]] \
@@ -111,26 +111,26 @@ run ok_clobber android ios --notify
 
 echo "══ 2. 失败 ══"
 run fail_restored android ios --notify
-[[ "$RC" == 1 && "$NCOUNT" == 1 && "$NOTE" == "❌ <b>gw</b> 手机平台切到 iOS 没成: ❌ 防火墙按新平台重建失败 已恢复到原平台 Android。" ]] \
+[[ "$RC" == 1 && "$NCOUNT" == 1 && "$NOTE" == "❌ <b>gw</b> 未能切换到 iOS: ❌ 防火墙按新平台重建失败 已恢复到原平台 Android。" ]] \
   && ok "失败且局部还原成功: 第一行 ❌ 作原因 + 已恢复到原平台" || bad "rc=$RC n=$NCOUNT: $NOTE"
 run fail_snap_restored ios android --notify
 [[ "$RC" == 1 && "$NCOUNT" == 1 && "$NOTE" == *"WLOC 退役迁移未完成"*"已恢复到原平台 iOS。" ]] \
   && ok "失败且按快照整体恢复: 也说已恢复" || bad "$NOTE"
 run fail_incomplete android ios --notify
-[[ "$RC" == 1 && "$NCOUNT" == 1 && "$NOTE" == *"mihomo -t"*"还原没做完"* && "$NOTE" != *"已恢复到原平台"* ]] \
+[[ "$RC" == 1 && "$NCOUNT" == 1 && "$NOTE" == *"mihomo -t"*"未能完全恢复"* && "$NOTE" != *"已恢复到原平台"* ]] \
   && ok "还原没做完: 说没做完、不说已恢复, 原因取第一行 ❌(不是「恢复未完成」那行)" || bad "$NOTE"
 run fail_untouched android ios --notify
-[[ "$RC" == 1 && "$NOTE" == *"快照失败"*"没有改动任何东西, 仍是 Android。" ]] && ok "动手前就停: 说没有改动" || bad "$NOTE"
+[[ "$RC" == 1 && "$NOTE" == *"快照失败"*"未做任何改动，当前仍为 Android。" ]] && ok "动手前就停: 说没有改动" || bad "$NOTE"
 run fail_html android ios --notify
 [[ "$NOTE" == *"&lt;svc&gt;&amp;x"* && "$NOTE" != *"<svc>"* && "$NOTE" != *$'\033'* ]] \
   && ok "原因进 HTML 前转义, 颜色码去掉" || bad "$(printf '%q' "$NOTE")"
 run fail_noreason android ios --notify
-[[ "$RC" == 3 && "$NCOUNT" == 1 && "$NOTE" == *"没有打出原因"*"以 sudo pdg status 为准。" ]] \
+[[ "$RC" == 3 && "$NCOUNT" == 1 && "$NOTE" == *"没有打出原因"*"请运行 sudo pdg status 确认当前平台。" ]] \
   && ok "没打出原因: 照发一条, 退出码原样传出, 不猜现在是哪个平台" || bad "rc=$RC: $NOTE"
 
 echo "══ 3. 走不到函数末尾的结局(EXIT trap 补发) ══"
 run lock_busy android ios --notify
-[[ "$RC" == 1 && "$NCOUNT" == 1 && "$NOTE" == "⚠️ <b>gw</b> 平台切换没有做完"* ]] \
+[[ "$RC" == 1 && "$NCOUNT" == 1 && "$NOTE" == "⚠️ <b>gw</b> 平台切换未完成"* ]] \
   && ok "拿不到锁(_lock 直接 exit): 补发一条「没有做完」" || bad "rc=$RC n=$NCOUNT: $NOTE"
 [[ "$OUT" == *"已有 pdg 操作在运行"* && "$LEFT" == 0 ]] && ok "那次的输出仍打到标准输出, 临时日志删掉" || bad "out=[$OUT] left=$LEFT"
 run ok_green android --notify

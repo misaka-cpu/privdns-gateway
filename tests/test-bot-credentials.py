@@ -106,7 +106,7 @@ def main():
         lvl, _, detail = checks.check_bot_credentials()
         if lvl != "fail":
             bad("%s 没报 fail: %s" % (what, lvl))
-        if "成对" not in detail and "只配了一项" not in detail:
+        if "只配置了一项" not in detail or "不会响应任何人" not in detail:
             bad("%s 的提示不明确: %s" % (what, detail))
         if "pdg-bot" in checks.expected_services():
             bad("%s 时还把 pdg-bot 当必需服务(它起来了也不会响应任何人)" % what)

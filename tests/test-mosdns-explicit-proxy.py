@@ -332,7 +332,7 @@ try:
         return checks.check_mosdns_explicit_proxy()
 
     lvl, label, detail = with_conf(BASE.decode())
-    if lvl == "warn" and "未迁移" in detail and "config.yaml" in detail:
+    if lvl == "warn" and "尚未更新" in detail and "config.yaml" in detail:
         ok("C1 v1.7.0 形态 → warn 且点名这台机器的 config.yaml 未迁移")
     else:
         bad("C1 未点名: %r" % ((lvl, detail[:120]),))
@@ -349,7 +349,7 @@ try:
         "      - matches: qname $geosite_cn\n        exec: $local_upstream\n"
         "      - matches: qname $explicit_proxy\n        exec: goto explicit_proxy_seq\n", 1)
     lvl, label, detail = with_conf(bad_order)
-    if lvl == "fail" and "之后" in detail:
+    if lvl == "fail" and "移到 geosite_cn 之前" in detail:
         ok("C3 判断排在 geosite_cn 之后 → fail")
     else:
         bad("C3 顺序反了却判成 %s: %s" % (lvl, detail[:120]))

@@ -112,17 +112,17 @@ MUT = [
        '      ahead)  echo "待更新提交(HEAD..$tgt):"; c_y "领并 $tgt', 1)], [T_REL]),
     ("⑤ mosdns 判据不看退出码", CHK,
      [('    if rc != 0:\n        return ("warn", name,\n'
-       '                "%s version 退出码非 0(rc=%s)',
+       '                "%s 无法正常运行（退出码 %s）',
        '    if False:\n        return ("warn", name,\n'
-       '                "%s version 退出码非 0(rc=%s)', 1)],
+       '                "%s 无法正常运行（退出码 %s）', 1)],
      [T_MOS]),
     ("⑥ mosdns 判据跟着 PATH 走", CHK,
      [('rc, out, err = _run([MOSDNS_BIN, "version"])', 'rc, out, err = _run(["mosdns", "version"])', 1)],
      [T_MOS]),
     ("⑦ 二进制判据永远说一致", CHK,
      # mihomo 的判据里也有同一行, 所以带上 mosdns 那处后面的两行一起认
-     [('    if got == pin:\n        return ("ok", name, "内容与官方钉值一致 ✓(sha256 %s…)" % got[:12])\n    # 只出短前缀',
-       '    if True:\n        return ("ok", name, "内容与官方钉值一致 ✓(sha256 %s…)" % got[:12])\n    # 只出短前缀', 1)], [T_MOS]),
+     [('    if got == pin:\n        return ("ok", name, "文件与官方版本一致 ✓（sha256 %s…）" % got[:12])\n    # 只出短前缀',
+       '    if True:\n        return ("ok", name, "文件与官方版本一致 ✓（sha256 %s…）" % got[:12])\n    # 只出短前缀', 1)], [T_MOS]),
     ("⑧ 二进制钉值被改坏", VER,
      [("  [mosdns-bin-amd64]=\"", "  [mosdns-bin-amd64]=\"0", 1)], [T_MOS]),
     ("⑨ 安装短路改回只看自报版本", INS,

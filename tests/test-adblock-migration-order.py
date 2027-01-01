@@ -298,7 +298,7 @@ def _doctor_verdict(conf_text, intent):
 _lvl, _msg = _doctor_verdict(OLD, intent=True)     # 启用了, 但配置里没有受管块
 (ok if _lvl == "fail" else bad)(
     "启用位=1 且无受管块: doctor 判 fail(实得 %s: %s)" % (_lvl, _msg[:70]))
-(ok if "受管块" in _msg else bad)("文案点明了缺的是受管块(实得: %s)" % _msg[:70])
+(ok if "没有去广告规则" in _msg else bad)("文案点明了缺的是受管块(实得: %s)" % _msg[:70])
 
 _lvl0, _ = _doctor_verdict(OLD, intent=False)      # 没启用也没装: 本项不适用, 不该刷屏
 (ok if _lvl0 == "none" else bad)(

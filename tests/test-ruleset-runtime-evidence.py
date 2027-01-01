@@ -163,7 +163,7 @@ print("== 4. 控制面连不上 → warn 且说明运行期不可得(不得退�
 srv = serve({"/providers/rules": (200, providers_body(FULL))})
 dead = srv.server_address[1]; srv.shutdown(); srv.server_close()
 r = ask(META3, controller="127.0.0.1:%d" % dead)
-if lvl(r) == "warn" and ("运行期" in msg(r) or "无结论" in msg(r) or "不可得" in msg(r)):
+if lvl(r) == "warn" and ("无法读取内核状态" in msg(r) and "未能确认是否已加载" in msg(r)):
     ok("连不上 → warn 且明说运行期状态不可得: %s" % msg(r)[:80])
 else:
     bad("连不上时判据不对: level=%s msg=%s" % (lvl(r), msg(r)[:110]))
@@ -188,11 +188,11 @@ print("== 6. external-controller 非回环或缺失 → warn, 且不主动连非
 r1 = ask(META3, controller="10.0.0.5:9090")
 r2 = ask(META3, controller=None)
 # 光看 level 不够: 去掉回环限制之后, 连非回环也会连失败 → 照样是 warn, 那这一格就白设了。
-# 判据落在**理由**上 —— 必须是"不在回环"(压根没去连), 而不是"读不到管理面"(连了没连上)。
-p1 = lvl(r1) == "warn" and "不在回环" in msg(r1) and "读不到管理面" not in msg(r1)
+# 判据落在**理由**上 —— 必须是"不是本机地址"(压根没去连), 而不是"连接失败"(连了没连上)。
+p1 = lvl(r1) == "warn" and "不是本机地址，未连接" in msg(r1) and "连接失败" not in msg(r1)
 p2 = lvl(r2) == "warn" and "未配置" in msg(r2)
 if p1 and p2:
-    ok("非回环 → warn 且理由是「不在回环」(根本没发起连接); 未配置 → warn 且理由是「未配置」")
+    ok("非回环 → warn 且理由是「不是本机地址」(根本没发起连接); 未配置 → warn 且理由是「未配置」")
 else:
     bad("非回环/缺失处理不对: r1=%s|%s ; r2=%s|%s" % (lvl(r1), msg(r1)[:60], lvl(r2), msg(r2)[:60]))
 

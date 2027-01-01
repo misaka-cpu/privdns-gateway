@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as d:
     # 3. 回退状态必须被 doctor 报出来, 不能静悄悄地用着
     _reset(prof, mos, nft_out="ip saddr 10.9.0.0/16 tcp dport { 53 } accept")
     r = checks.check_cidr_drift()
-    if r and r[0] == "warn" and "PDG_INTERNAL_CIDR" in r[2]:
+    if r and r[0] == "warn" and "profile.env 中没有内网卡段" in r[2] and "sudo pdg migrate" in r[2]:
         ok("真源缺失时 doctor 报 warn 并指出要迁移")
     else:
         bad("真源缺失却没报出来: %r" % (r,))
@@ -85,7 +85,7 @@ with tempfile.TemporaryDirectory() as d:
     open(mos, "w").write('    args: { ips: ["10.9.0.0/16"] }\n')
     _reset(prof, mos, nft_out="ip saddr 172.22.0.0/16 tcp dport { 53 } accept")
     r = checks.check_cidr_drift()
-    if r and r[0] == "fail" and "mosdns=10.9.0.0/16" in r[2] and "172.22.0.0/16" in r[2]:
+    if r and r[0] == "fail" and "mosdns 为 10.9.0.0/16" in r[2] and "172.22.0.0/16" in r[2]:
         ok("漂移检出: mosdns 落后时判 fail 并点名 mosdns")
     else:
         bad("mosdns 漂移没被正确报出: %r" % (r,))
@@ -93,7 +93,7 @@ with tempfile.TemporaryDirectory() as d:
     _reset(prof, mos, nft_out="ip saddr 10.0.0.0/8 tcp dport { 53 } accept")
     open(mos, "w").write('    args: { ips: ["172.22.0.0/16"] }\n')
     r = checks.check_cidr_drift()
-    if r and r[0] == "fail" and "nft=10.0.0.0/8" in r[2]:
+    if r and r[0] == "fail" and "nft 为 10.0.0.0/8" in r[2]:
         ok("漂移检出: nft 落后时判 fail 并点名 nft")
     else:
         bad("nft 漂移没被正确报出: %r" % (r,))

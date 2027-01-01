@@ -883,7 +883,7 @@ python3 - <<'PY' && ok "坏 .mrs → doctor 点名读不出域名" || bad "坏 .
 import json, os, sys
 d = json.load(open(os.environ["E2E_TMP"] + "/doc8b.json"))
 hit = [x for x in d if x.get("check") == "规则集生效状态"]
-sys.exit(0 if hit and hit[0]["level"] == "warn" and "读不出域名" in hit[0]["detail"] else 1)
+sys.exit(0 if hit and hit[0]["level"] == "warn" and "无法读取域名" in hit[0]["detail"] else 1)
 PY
 rm -f /opt/pdg-bot/rulesets.json /etc/sing-box/rs/rs_demo.json /etc/sing-box/rs/rs_bin.mrs \
       $E2E_TMP/rsh1 $E2E_TMP/mrssrc.txt $E2E_TMP/rsmeta-bad.json

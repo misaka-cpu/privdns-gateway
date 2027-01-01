@@ -664,7 +664,7 @@ def _l8_services(ctx):
     if not cfg_ok:
         out.append(Finding(
             8, "L8_FIREWALL_CONFIG_INVALID", FAIL, FORWARDING, "防火墙运行状态",
-            "磁盘上的防火墙配置无效: %s" % cfg_why,
+            "防火墙配置文件无效: %s" % cfg_why,
             evidence_source="nft -c -f /etc/nftables.conf",
             next_step="修好 /etc/nftables.conf 后复查。", blocks_downstream=True))
         return out

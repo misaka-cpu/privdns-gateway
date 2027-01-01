@@ -65,8 +65,8 @@ def syntax_ok(wd):
 # "注释保护有牙", 必须两层一起摘。冗余本身是好事, 只是它让单锚点负控失效。
 MUTATIONS = [
     ("① 读不到 defaults 改回判绿", [
-        ('return ("warn", name, unresolved % ("读不到 %s(%s)"',
-         'return ("ok", name, unresolved % ("读不到 %s(%s)"', 1)]),
+        ('return ("warn", name, unresolved % ("无法读取 %s（%s）"',
+         'return ("ok", name, unresolved % ("无法读取 %s（%s）"', 1)]),
     ("② 没有 PORT= 改回判绿", [
         ('if actual is None:\n        return ("warn", name, unresolved % why)',
          'if actual is None:\n        return ("ok", name, unresolved % why)', 1)]),
@@ -78,8 +78,8 @@ MUTATIONS = [
         ('m = re.match(r"^PORT\\s*=\\s*(.*)$", line)',
          'm = re.search(r"PORT\\s*=\\s*(.*)$", line)', 1)]),
     ("⑤ 误导文案回潮", [
-        ('"**`pdg ssh-source tailnet` 目前只生成 41641, 跟不了自定义端口。**"',
-         '"要么跑一次 `pdg ssh-source tailnet` 让放行跟上。"', 1)]),
+        ('"sudo pdg ssh-source tailnet 只支持 41641 端口。如需恢复默认',
+         '"可以运行一次 pdg ssh-source tailnet 让放行跟上。如需恢复默认', 1)]),
     ("⑥ 只加一行无关注释(反向对照, 不该有新失败)", [
         ('def check_tailnet_direct_port():',
          '# (负控的空转对照, 不改变任何行为)\ndef check_tailnet_direct_port():', 1)]),

@@ -2820,12 +2820,14 @@ def doctor_text():
         import checks
         results = checks.run()
     except Exception as e:  # noqa: BLE001
-        return f"🩺 自检失败: {e}"
+        return f"🩺 自检失败: {_esc(str(e))}"
     icon = {"ok": "🟢", "warn": "🟡", "fail": "🔴"}
     nf = sum(1 for l, _, _ in results if l == "fail")
     nw = sum(1 for l, _, _ in results if l == "warn")
     head = "🔴 有问题" if nf else ("🟡 有警告" if nw else "🟢 全部正常")
-    lines = [f"{icon.get(l, '⚪️')} <b>{lb}</b>: {d}" for l, lb, d in results]
+    # 说明是纯文本(命令行和告警也用同一份), 里面会有 <内网段>、<id> 这样的字样。不转义的话 Telegram 不认整页格式,
+    # 退回纯文本后满屏都是 <b> 标记。
+    lines = [f"{icon.get(l, '⚪️')} <b>{lb}</b>: {_esc(d)}" for l, lb, d in results]
     tip = "\n\n排查方法见 docs/TROUBLESHOOTING-PLAYBOOK.md" if (nf or nw) else ""
     return (f"🩺 <b>自检</b> — {head}  ({nf} 失败 / {nw} 警告 / 共 {len(results)})\n\n"
             + "\n".join(lines) + tip)
@@ -3396,8 +3398,8 @@ def start_update():
 KRN_BACK = {"inline_keyboard": [[{"text": "⬅️ 返回内核", "callback_data": "krn"}],
                                 [{"text": "⬅️ 返回运维", "callback_data": "nav:ops"}]]}
 KRN_MODE = {"pinned": "跟发布", "upstream": "跟上游"}
-KRN_SRC = {"pin": "发布钉值", "upstream": "跟随记录(上游)", "unknown": "⚠️ 与钉值和本机记录都对不上"}
-KRN_VERDICT = {"upgrade": "可更换", "same": "已是最新", "below_pin": "低于发布钉值, 不换",
+KRN_SRC = {"pin": "指定版本", "upstream": "官方版本", "unknown": "⚠️ 来源未知"}
+KRN_VERDICT = {"upgrade": "可更换", "same": "已是最新", "below_pin": "低于指定版本, 不换",
                "major": "跨大版本, 不换", "refuse": "不换", "error": "无法获取"}
 
 
@@ -3423,7 +3425,7 @@ def kernel_page():
                                    if mode == "upstream" else ""),
              "已装: <code>%s</code>(%s)" % (_esc(kv.get("installed") or "?"),
                                              KRN_SRC.get(kv.get("source", ""), _esc(kv.get("source", "")))),
-             "发布钉值: <code>%s</code>" % _esc(kv.get("pin", ""))]
+             "指定版本: <code>%s</code>" % _esc(kv.get("pin", ""))]
     if kv.get("latest"):
         lines.append("上游最新稳定版: <code>%s</code>(%s)→ %s" % (
             _esc(kv["latest"]), _esc(kv.get("latest_published", "")),
@@ -3450,7 +3452,7 @@ def kernel_page():
             rows.append([{"text": "⏰ 自动更换: 已开启(点击关闭)", "callback_data": "krn_auto_off"}])
         else:
             rows.append([{"text": "⏰ 自动更换: 已关闭(点击开启)", "callback_data": "krn_auto_on"}])
-        rows.append([{"text": "📌 改回跟发布(换回钉死版 %s)" % kv.get("pin", ""), "callback_data": "krn_pin"}])
+        rows.append([{"text": "📌 改回跟发布(换回指定版本 %s)" % kv.get("pin", ""), "callback_data": "krn_pin"}])
     elif mode == "pinned":
         rows.append([{"text": "🧬 改成跟上游", "callback_data": "krn_follow"}])
     rows.append([{"text": "🔄 刷新", "callback_data": "krn"}, {"text": "⬅️ 返回运维", "callback_data": "nav:ops"}])

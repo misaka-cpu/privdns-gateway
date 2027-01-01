@@ -107,8 +107,8 @@ APPLY_SYNC = """  _lan_apply_proxy "$_lan_d0" || return 1
 DISABLED_BRANCH = """  if (( active == 1 )) || [[ -e "$LAN_UNIT" || -s "$LAN_NFT_CONF" ]]; then
     if ! _lan_disable >/dev/null; then"""
 EXTRA_DIR = """    if extra:
-        parts.append("反代仍在服务面板表里没有的 %s"""
-WARN_UNREADABLE = """        return ("warn", name, "读不到受管反代配置 %s(%s), 本项没跑成" % (LAN_CADDYFILE, e.__class__.__name__))"""
+        parts.append("反代仍在转发已移除的面板 %s"""
+WARN_UNREADABLE = """        return ("warn", name, "无法读取反代配置 %s（%s），未检查" % (LAN_CADDYFILE, e.__class__.__name__))"""
 
 MUTATIONS = [
     ("① 摘掉 cmd_rollback 里的收敛调用", PDG, [(CONV_CALL, "", 1)], "D1"),
@@ -124,9 +124,9 @@ MUTATIONS = [
     ("⑥ 摘掉停用方向的收敛分支", LAN,
      [(DISABLED_BRANCH, '  if false; then\n    if ! _lan_disable >/dev/null; then', 1)], "C3"),
     ("⑦ 门四只报缺少、不报多出", CHK,
-     [(EXTRA_DIR, '    if False:\n        parts.append("反代仍在服务面板表里没有的 %s', 1)], "③"),
+     [(EXTRA_DIR, '    if False:\n        parts.append("反代仍在转发已移除的面板 %s', 1)], "③"),
     ("⑧ 门四把读不到判成 fail(把没跑成说成不一致)", CHK,
-     [(WARN_UNREADABLE, '        return ("fail", name, "读不到受管反代配置 %s(%s)" % (LAN_CADDYFILE, e.__class__.__name__))', 1)], "⑧"),
+     [(WARN_UNREADABLE, '        return ("fail", name, "无法读取反代配置 %s（%s）" % (LAN_CADDYFILE, e.__class__.__name__))', 1)], "⑧"),
     ("⑨ 只加一行无关注释(反向对照)", LAN,
      [("_lan_rollback_converge(){", "# (负控的空转对照, 不改变任何行为)\n_lan_rollback_converge(){", 1)], None),
 ]

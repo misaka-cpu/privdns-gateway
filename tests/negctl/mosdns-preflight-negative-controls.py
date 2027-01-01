@@ -130,8 +130,8 @@ MUT = [
       (AFTER_SNAP, '  if (( _to_given )); then _update_mosdns_preflight || return 1; fi\n' + AFTER_SNAP, 1)], [T_PRE]),
     ("③ 缺文件从 fail 降成 warn", CHK,
      [('        # mosdns 是必需运行组件: 它的二进制读不到不是"存疑", 是这台机器有问题。\n'
-       '        return ("fail", name, "读不到 %s(%s)" % (b, e.strerror or e.errno))',
-       '        return ("warn", name, "读不到 %s(%s)" % (b, e.strerror or e.errno))', 1)],
+       '        return ("fail", name, "无法读取 %s（%s）" % (b, e.strerror or e.errno))',
+       '        return ("warn", name, "无法读取 %s（%s）" % (b, e.strerror or e.errno))', 1)],
      [T_MOS]),
     ("④ check_mosdns_binary 移出 ALL", CHK,
      [("check_mosdns_version, check_mosdns_binary,", "check_mosdns_version,", 1)], [T_MOS]),

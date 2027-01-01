@@ -199,7 +199,7 @@ grep -q "https://github.com/MetaCubeX/mihomo/releases/download/$PIN/mihomo-linux
   && ok "取件 URL 由 tag 拼出, 指向官方 Release" || bad "取件 URL 不对: $(cat "$WORK/curl.log" 2>/dev/null)"
 grep -q '✅' "$WORK/notify.log" 2>/dev/null && ok "--notify 发了成功通知" || bad "没发成功通知"
 ls "$BIN"/.mihomo.pdg-prev.* >/dev/null 2>&1 && bad "旧核备份没清掉" || ok "成功后旧核备份已清"
-grep -q "手机代理那种连接: 新内核过得了" "$WORK/out" && ok "换上之前试过手机代理那种连接, 过了才换" || bad "没跑手机代理那种连接的检查"
+grep -q "新内核已通过手机代理连接测试" "$WORK/out" && ok "换上之前试过手机代理那种连接, 过了才换" || bad "没跑手机代理那种连接的检查"
 [[ "$(n_ev event=kernel.switch)" == 1 ]] && has_ev event=kernel.switch result=ok via=cli "to=$PIN" \
   && ok "事件: 恰好一行 kernel.switch result=ok to=$PIN" || bad "换核成功的事件不对: $(cat "$WORK/event.log" 2>/dev/null)"
 
@@ -219,7 +219,7 @@ rc="$(run _kernel_upgrade --notify)"
   && ok "digest 不符 → rc=1、旧核原样、没有记录、没走到体检" || bad "digest 不符时有副作用(rc=$rc)"
 [[ "$(field last.result)" == fail ]] && grep -q '❌' "$WORK/notify.log" 2>/dev/null \
   && ok "失败记进 last 并通知" || bad "失败没留痕"
-has_ev event=kernel.switch result=fail "to=$PIN" why=下载物与上游的归档摘要不符 \
+has_ev event=kernel.switch result=fail "to=$PIN" why=下载的文件与官方摘要不一致 \
   && ok "事件: result=fail, why 是整理成一个词的原因" || bad "digest 不符的事件不对: $(cat "$WORK/event.log" 2>/dev/null)"
 
 echo
@@ -243,7 +243,7 @@ echo "══ 4c. 换核前体检一项 ok 都没有 → 不换(没有可对照�
 fresh; OLD="$(mkold)"; state upstream false; release "$PIN" "$GZ_SHA"
 health_seq '{"ctrl":"na","dns":"fail"}'
 rc="$(run _kernel_upgrade)"
-[[ "$rc" == 1 && "$(binsha)" == "$OLD" && -z "$(field current.version)" ]] && grep -q 无从对照 "$WORK/out" \
+[[ "$rc" == 1 && "$(binsha)" == "$OLD" && -z "$(field current.version)" ]] && grep -q 无法比较 "$WORK/out" \
   && ok "前像全不 ok → 不换、说明无从对照" || bad "没有前像也换了(rc=$rc)"
 [[ "$(field last.result)" == fail ]] && ok "记为 fail(这一版换上去也验不出好坏, 自动不重复试)" || bad "无前像不该记成 $(field last.result)"
 
@@ -256,7 +256,7 @@ rc="$(run _kernel_upgrade --notify)"
 grep -q 'out:jp' "$WORK/out" && ok "原因里点名了变差的那一项(out:jp)" || bad "原因没点名退步项"
 [[ "$(n_of health)" -ge 5 ]] && ok "后像有界重试过($(( $(n_of health) - 1 )) 次)再判" || bad "后像没重试就判了"
 ls "$BIN"/.mihomo.pdg-prev.* >/dev/null 2>&1 && bad "还原后残留备份" || ok "还原后不留备份文件"
-has_ev event=kernel.switch result=fail && grep -q 'why=换核后不如换核前' "$WORK/event.log" \
+has_ev event=kernel.switch result=fail && grep -q 'why=更换后自检结果变差' "$WORK/event.log" \
   && ok "事件: 体检变差 → result=fail" || bad "体检变差的事件不对: $(cat "$WORK/event.log" 2>/dev/null)"
 
 echo
@@ -285,7 +285,7 @@ rc="$(run _kernel_upgrade "$PIN" --notify)"
   || { bad "过不了却换了, 或 rc 不对(rc=$rc)"; sed -n '1,20p' "$WORK/out"; }
 [[ "$(n_of health)" == 0 && ! -e "$WORK/cfgchk.log" ]] && ok "停在碰现网之前(体检、配置校验、重启都没走到)" || bad "过不了却继续往下走了"
 [[ "$(field last.result)" == fail ]] && ok "记为 fail(这一版的问题)" || bad "last 记成了 $(field last.result)"
-grep -q '❌.*不发数据的连接之后, 手机代理那种连接就不通了' "$WORK/notify.log" 2>/dev/null && ok "通知里说清了原因" || bad "通知不对: $(cat "$WORK/notify.log" 2>/dev/null)"
+grep -q '❌.*条空闲连接后，手机代理连接中断' "$WORK/notify.log" 2>/dev/null && ok "通知里说清了原因" || bad "通知不对: $(cat "$WORK/notify.log" 2>/dev/null)"
 has_ev event=kernel.switch result=fail "to=$PIN" && ok "事件: result=fail" || bad "事件不对: $(cat "$WORK/event.log" 2>/dev/null)"
 rm -f "$WORK/curl.log"
 rc="$(run _kernel_tick)"
@@ -296,9 +296,9 @@ echo "══ 5c. 这项检查没做成 / 分不清是谁的问题 → 不换, �
 fresh; OLD="$(mkold)"; state upstream true; health_seq "$HOK" "$HOK"
 release "$PIN" "$GZ_SHA" false "$(date -u -d '-5 days' +%FT%TZ)"
 rc="$(run _kernel_upgrade "$PIN" --notify)"
-[[ "$rc" == 1 && "$(binsha)" == "$OLD" && "$(field last.result)" == error && "$(n_of health)" == 0 ]] && grep -q 分不清 "$WORK/out" \
+[[ "$rc" == 1 && "$(binsha)" == "$OLD" && "$(field last.result)" == error && "$(n_of health)" == 0 ]] && grep -q 无法判断是否为新版本的问题 "$WORK/out" \
   && ok "新旧都过不了 → 不换, 记为 error" || bad "新旧都过不了时处理不对(rc=$rc, last=$(field last.result))"
-grep -q '❌.*检查没做成' "$WORK/notify.log" 2>/dev/null && ok "通知说的是检查没做成" || bad "通知不对: $(cat "$WORK/notify.log" 2>/dev/null)"
+grep -q '❌.*未能测试手机代理连接' "$WORK/notify.log" 2>/dev/null && ok "通知说的是检查没做成" || bad "通知不对: $(cat "$WORK/notify.log" 2>/dev/null)"
 has_ev event=kernel.switch result=error && ok "事件: result=error" || bad "没有 error 事件"
 LIVE="$WORK/good.json"
 rc="$(run _kernel_tick)"
@@ -306,7 +306,7 @@ rc="$(run _kernel_tick)"
 fresh; OLD="$(mkold)"; state upstream false; release "$PIN" "$GZ_SHA"; health_seq "$HOK" "$HOK"
 printf '#!/bin/sh\necho 0 > /proc/sys/user/max_net_namespaces || exit 98\nexec "$@"\n' > "$WORK/nonet"; chmod 755 "$WORK/nonet"
 rc="$(PRE="unshare -U -r $WORK/nonet"; run _kernel_upgrade)"
-[[ "$rc" == 1 && "$(binsha)" == "$OLD" && "$(field last.result)" == error ]] && grep -q '检查没做成: 建不出隔离的网络环境' "$WORK/out" \
+[[ "$rc" == 1 && "$(binsha)" == "$OLD" && "$(field last.result)" == error ]] && grep -q '未能测试手机代理连接: 无法创建测试环境' "$WORK/out" \
   && ok "建不出隔离环境 → 不换, 记为 error" || { bad "建不出隔离环境时处理不对(rc=$rc, last=$(field last.result))"; sed -n '1,20p' "$WORK/out"; }
 fresh; OLD="$(mkold)"; state upstream false; release "$PIN" "$GZ_SHA"; health_seq "$HOK" "$HOK"
 rc="$(LIVE="$WORK/nope.json"; run _kernel_upgrade)"
@@ -323,7 +323,7 @@ echo "══ 7. 护栏: 低于钉值 / 预发布 ══"
 fresh; OLD="$(mkold)"; state upstream false; health_seq "$HOK"
 release v1.19.20 "$GZ_SHA"
 rc="$(run _kernel_upgrade)"
-[[ "$rc" == 1 && "$(binsha)" == "$OLD" && ! -e "$WORK/curl.log" ]] && grep -q 钉值 "$WORK/out" \
+[[ "$rc" == 1 && "$(binsha)" == "$OLD" && ! -e "$WORK/curl.log" ]] && grep -q 低于指定版本 "$WORK/out" \
   && ok "上游低于钉值 → 不换、不取件" || bad "低于钉值时不该换(rc=$rc)"
 [[ "$(field last.result)" == skip ]] && ok "记为 skip" || bad "last 不是 skip"
 has_ev event=kernel.switch result=skip to=v1.19.20 && ok "事件: 护栏拒绝 → result=skip" || bad "护栏拒绝没有 skip 事件"
@@ -418,7 +418,7 @@ LIVE="$WORK/good.json"
 fresh; rm -f "$WORK/notify.fail"; OLD="$(mkold)"; state upstream true; health_seq "$HOK"
 release "$PIN" "$GZ_SHA" false "$(date -u -d '-5 days' +%FT%TZ)"
 rc="$(nonet_tick)"
-[[ "$rc" == 1 && "$(told)" == 1 && "$(binsha)" == "$OLD" ]] && grep -q '建不出隔离的网络环境.*每天会再试一次, 同样的原因不再通知' "$WORK/notify.log" \
+[[ "$rc" == 1 && "$(told)" == 1 && "$(binsha)" == "$OLD" ]] && grep -q '无法创建测试环境.*每天会重试一次，相同原因不再通知' "$WORK/notify.log" \
   && ok "第 1 天: 通知, 并说清以后不再重复" || bad "第 1 天不对(rc=$rc, $(told) 条): $(cat "$WORK/notify.log" 2>/dev/null)"
 nonet_tick >/dev/null; rc="$(nonet_tick)"
 [[ "$rc" == 1 && "$(told)" == 1 && "$(field last.result)" == error ]] && grep -q '已经通知过' "$WORK/out" \
@@ -465,7 +465,7 @@ rc="$(run cmd_kernel mode latest)"
 [[ "$rc" != 0 && "$(field mode)" == pinned ]] && ok "不认识的模式 → 拒绝, 记录不变" || bad "不认识的模式被接受了"
 fresh; mkold >/dev/null; state upstream false; release "$PIN" "$GZ_SHA"; health_seq "$HOK"
 rc="$(run '_lock(){ echo "⛔ 已有 pdg 操作在运行"; exit 1; }; cmd_kernel upgrade --notify')"
-[[ "$rc" == 1 ]] && grep -q 没有做完 "$WORK/notify.log" 2>/dev/null \
+[[ "$rc" == 1 ]] && grep -q 内核更换未完成 "$WORK/notify.log" 2>/dev/null \
   && ok "后台任务拿不到锁 → 仍补发一条通知(不让 bot 那边干等)" || bad "拿不到锁时没有通知(rc=$rc)"
 rm -f "$WORK/notify.log"
 rc="$(run '_lock(){ exit 1; }; cmd_kernel upgrade')"
@@ -478,7 +478,7 @@ has_ev event=kernel.switch result=noop via=notify && ok "事件: cmd_kernel … 
 rc="$(run cmd_kernel frobnicate)"
 [[ "$rc" == 2 ]] && grep -q '用法: pdg kernel' "$WORK/out" && ok "未知子命令 → 用法, rc=2" || bad "未知子命令处理不对(rc=$rc)"
 rc="$(run cmd_kernel status)"
-[[ "$rc" == 0 ]] && grep -q '内核跟随: 跟上游' "$WORK/out" && grep -q "已装: $PIN(发布钉值)" "$WORK/out" \
+[[ "$rc" == 0 ]] && grep -q '内核跟随: 跟上游' "$WORK/out" && grep -q "已装: $PIN(指定版本)" "$WORK/out" \
   && ok "status 可读, 模式与已装来源对得上" || bad "status 不对(rc=$rc): $(head -3 "$WORK/out")"
 
 echo

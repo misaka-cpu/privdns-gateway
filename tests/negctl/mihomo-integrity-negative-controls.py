@@ -96,7 +96,7 @@ CELLS = [
 
     ("doctor 内容判据永远 ok", CHK,
      '    shas = _pinned_mihomo_bin_shas()',
-     '    shas = _pinned_mihomo_bin_shas(); pin = _pin or "x"; _arch = _arch or "amd64"\n    return ("ok", name, "内容与官方钉值一致 ✓")  #',
+     '    shas = _pinned_mihomo_bin_shas(); pin = _pin or "x"; _arch = _arch or "amd64"\n    return ("ok", name, "文件与官方版本一致 ✓")  #',
      "doctor", "内容不符"),
 
     ("bump 工具退回逐次直写正式文件", TOOL,

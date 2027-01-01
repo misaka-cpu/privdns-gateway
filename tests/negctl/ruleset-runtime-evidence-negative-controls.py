@@ -53,11 +53,11 @@ def lift(pattern, max_lines=20, flags=re.M | re.S):
     return g
 
 UNAVAIL   = lift(r'^    provs, why = _clash_rule_providers\(\)\n    if provs is None:\n.*?^                              % \(len\(meta\), why\)\)$')
-MISSING   = lift(r'^    if missing:\n        return \("fail", name, "这些规则集在配置里声明了.*?可达。" \+ note\)$')
-EMPTY     = lift(r'^    if empty:\n        return \("fail", name, "这些规则集在运行期.*?重建。" \+ note\)$')
+MISSING   = lift(r'^    if missing:\n        return \("fail", name, "以下规则集未被内核加载.*?可用。" \+ note\)$')
+EMPTY     = lift(r'^    if empty:\n        return \("fail", name, "以下规则集没有任何规则.*?重新添加。" \+ note\)$')
 # v1.11.13+ 的地址门改成了"严格解析数字 IP 再看 is_loopback"(不再有 is_loop 变量),
 # 锚点跟着挪到 `if not ip.is_loopback:` 这两行。
-LOOPBACK  = lift(r'^    if not ip\.is_loopback:\n        return None, "external-controller 不在回环 —— 本项不主动连非回环管理端口"$')
+LOOPBACK  = lift(r'^    if not ip\.is_loopback:\n        return None, "external-controller 不是本机地址，未连接"$')
 INCOMPL   = lift(r'^    if incomplete:\n        # 没有确定性失败.*?incomplete\[:6\]\)\)\)$')
 
 MUT = [

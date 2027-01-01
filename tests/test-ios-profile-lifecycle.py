@@ -284,7 +284,7 @@ else:
 bx = Box()
 meta, lv, why, data, ch = bx.gen(legacy=True)
 if meta["migration_pending"] and lv == "required" \
-        and any("删掉手机上那份旧描述文件" in r for r in why):
+        and any("删除旧的描述文件" in r for r in why):
     ok("老机器首次启用 → 必须更新, 且明确要求先手工删除旧描述文件")
 else:
     bad("迁移提示不对: pending=%s lv=%s why=%s" % (meta.get("migration_pending"), lv, why))

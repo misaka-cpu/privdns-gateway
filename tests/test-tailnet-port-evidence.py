@@ -105,12 +105,12 @@ expect("41641 vs 45678", run(NFT_WITH % 41641, 'PORT="45678"\n'), "warn",
 
 print()
 print("== 3. 取不到证据 → warn + 无结论(以前这两格判 ok) ==")
-expect("defaults 文件不存在", run(NFT_WITH % 41641, None), "warn", must=("无结论",))
+expect("defaults 文件不存在", run(NFT_WITH % 41641, None), "warn", must=("无法判断",))
 expect("defaults 读取失败(权限)",
        run(NFT_WITH % 41641, None, defaults_err=PermissionError(13, "Permission denied")),
-       "warn", must=("无结论",))
+       "warn", must=("无法判断",))
 expect("文件在但没有 PORT=", run(NFT_WITH % 41641, 'FLAGS=""\n# nothing here\n'),
-       "warn", must=("无结论",))
+       "warn", must=("无法判断",))
 
 print()
 print("== 4. 多重赋值: 取最后一个(systemd EnvironmentFile 语义) ==")
@@ -120,14 +120,14 @@ expect("PORT 两次, 最后一个与 nft 不一致 → warn",
        run(NFT_WITH % 41641, 'PORT="41641"\nPORT="45678"\n'), "warn",
        must=("41641", "45678"))
 expect("最后一条非法 → 不退回前一个, 判无结论",
-       run(NFT_WITH % 41641, 'PORT="41641"\nPORT=abc\n'), "warn", must=("无结论",))
+       run(NFT_WITH % 41641, 'PORT="41641"\nPORT=abc\n'), "warn", must=("无法判断",))
 expect("最后一条端口越界 → 无结论",
-       run(NFT_WITH % 41641, 'PORT="41641"\nPORT=70000\n'), "warn", must=("无结论",))
+       run(NFT_WITH % 41641, 'PORT="41641"\nPORT=70000\n'), "warn", must=("无法判断",))
 
 print()
 print("== 5. 行首注释里的 PORT= 不算赋值 ==")
 expect("只有注释里有 PORT=", run(NFT_WITH % 41641, '# PORT="45678"\nFLAGS=""\n'),
-       "warn", must=("无结论",))
+       "warn", must=("无法判断",))
 expect("注释在真赋值之后, 不该覆盖",
        run(NFT_WITH % 41641, 'PORT="41641"\n#PORT="45678"\n'), "ok")
 

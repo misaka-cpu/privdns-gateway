@@ -33,7 +33,7 @@ NC = [
     ("平时也把加测全发一遍", CK, "    if _px_try(entry, gw, PX_HOSTS[0]):\n        return \"ok\"\n", "", TABLE, "只发一条"),
     ("只要有一轮报域名的通就赖内核", CK, "if all(seen) else", "if any(seen) else", TABLE, "分不清"),
     ("对端回什么都算通", CK, 'return rd(s, 1) in (b"\\x16", b"\\x15")', "return bool(rd(s, 1))", TABLE, "回的不是 TLS"),
-    ("没测成报成 🟡(健康自检会当故障通知)", CK, '("info", NAME, "没测:', '("warn", NAME, "没测:', TABLE, "没有本机入口"),
+    ("没测成报成 🟡(健康自检会当故障通知)", CK, '("info", NAME, "未测试:', '("warn", NAME, "未测试:', TABLE, "没有本机入口"),
     ("内核没在跑也照测", CK, '    if _run(["systemctl", "is-active", "mihomo"])[1].strip() != "active":\n        return None ', '    if False:\n        return None ', TABLE, "不说话"),
     ("本机入口没开时赖节点", CK, 'if r != "ok" and not _port_listening(entry[1]):', "if False:", TABLE, "本机入口没开"),
     ("不看手机走的那个口开没开", CK, "    if not _port_listening(port):", "    if False:", TABLE, "手机走的那个口没开"),

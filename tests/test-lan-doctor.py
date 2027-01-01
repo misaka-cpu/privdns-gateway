@@ -93,12 +93,12 @@ assert st == "fail" and "正在运行" in msg, msg
 ok("表不在 + 服务在跑 → fail")
 
 st, _n, msg = run_wl([], active=False, rc=1, err="No such file or directory")
-assert st == "warn" and "没在跑" in msg, msg
+assert st == "warn" and "反代未运行" in msg, msg
 ok("表不在 + 服务没跑 → warn(不是 fail)")
 
 # nft 用不了 ≠ 表不存在 —— 混成一句会让缺权限的机器看起来像防火墙丢了
 st, _n, msg = run_wl([], rc=1, err="Operation not permitted")
-assert st == "warn" and "读不到" in msg, msg
+assert st == "warn" and "无法读取" in msg, msg
 ok("nft 用不了 → warn, 与'表不存在'分开")
 
 # 停用时不该报红
@@ -204,7 +204,7 @@ def run_acl(exc):
 
 
 st, _n, msg = run_acl(None)
-assert st == "fail" and "能连上" in msg, msg
+assert st == "fail" and "可以连接" in msg, msg
 ok("连上了 → fail")
 
 st, _n, msg = run_acl(ConnectionRefusedError(111, "refused"))
@@ -224,7 +224,7 @@ assert st == "warn" and "无法证明" in msg, msg
 ok("ENETUNREACH → warn")
 
 st, _n, msg = run_acl(OSError(13, "Permission denied"))
-assert st == "warn" and "没跑成" in msg, msg
+assert st == "warn" and "测试未完成" in msg, msg
 ok("其它错误 → warn(不冒充结论)")
 
 # 探测地址必须**不在**面板表里
@@ -306,7 +306,7 @@ ok("没有证书 → warn(不是 fail —— fail 会让 pdg update 回滚)")
 # **共用证书带来的新失败形态**: 加了面板却没重签 —— 文件在、也没过期, 但 SAN 里没有它。
 # 只看"文件在不在"会整类漏掉, 而手机上表现成证书错误。
 st, _n, msg = run_cert(sans=["p0.home.example.com"])
-assert st == "warn" and "SAN" in msg and "p1.home.example.com" in msg, (st, msg)
+assert st == "warn" and "证书不包含" in msg and "p1.home.example.com" in msg, (st, msg)
 ok("加了面板没重签(SAN 缺该名字) → warn 且点名")
 
 st, _n, msg = run_cert(expired=True)
@@ -327,21 +327,21 @@ ok("证书项在所有分支上都不返回 fail(%d 种)" % len(_ALL_CASES))
 
 st, _n, msg = run_cert(soon=True)
 assert st == "warn" and "14 天内" in msg, msg
-assert "续期链" in msg, "临期要提醒续期链可能断了 —— 它断掉时不会有任何报错"
+assert "自动续期可能已失效" in msg, "临期要提醒续期链可能断了 —— 它断掉时不会有任何报错"
 ok("证书 14 天内到期 → warn 并提醒续期链")
 
 # ── 反代此刻给出的是不是盘上那张 ─────────────────────────────────────────────
 # 续期把新证书落了盘、Caddy 内存里还是旧的 —— 只看盘上那张永远是绿的(盘上的永远是新的)。
 st, _n, msg = run_cert(served="other")
-assert st == "warn" and "不是同一张" in msg and "pdg lan renew" in msg, (st, msg)
+assert st == "warn" and "旧证书" in msg and "pdg lan renew" in msg, (st, msg)
 ok("反代给出的不是盘上那张 → warn 并指向 pdg lan renew")
 
 st, _n, msg = run_cert(served=None)
-assert st == "warn" and "握手没拿到证书" in msg and "无结论" in msg, (st, msg)
+assert st == "warn" and "无法从反代" in msg and "无法判断" in msg, (st, msg)
 ok("握手拿不到证书 → warn(无结论), 不当成一致")
 
 st, _n, msg = run_cert(pem=False)
-assert st == "warn" and "解析不出来" in msg, (st, msg)
+assert st == "warn" and "无法解析证书文件" in msg and "无法判断" in msg, (st, msg)
 ok("盘上那张解析不出来 → warn(无结论), 不当成一致")
 
 # 反代没在跑: 没有"内存里那张", 下次启动读的就是盘上的 —— 不该去握手, 也不该因此报。
@@ -356,12 +356,12 @@ ok("反代给出的就是盘上那张 → ok, 且确实握过一次手")
 
 # ── 续期调度 ──────────────────────────────────────────────────────────────────
 st, _n, msg = run_cert(acme=True)
-assert st == "ok" and "续期定时器在跑" in msg, (st, msg)
+assert st == "ok" and "续期定时器正在运行" in msg, (st, msg)
 ok("本项目签的证书 + 定时器在跑 → ok 并说明")
 
 for _t in (("disabled", "inactive"), ("enabled", "inactive"), ("not-found", "inactive"), ("unknown", "unknown")):
     st, _n, msg = run_cert(acme=True, timer=_t)
-    assert st == "warn" and "没有续期调度" in msg and C.LAN_CERT_TIMER in msg and _t[0] in msg, (_t, st, msg)
+    assert st == "warn" and "没有自动续期" in msg and C.LAN_CERT_TIMER in msg and _t[0] in msg, (_t, st, msg)
 ok("本项目签的证书 + 定时器没装 / 没启用 / 没在跑 / 读不到 → warn「没有续期调度」")
 
 st, _n, msg = run_cert(acme=False, timer=("not-found", "inactive"))
@@ -369,11 +369,11 @@ assert st == "ok" and "续期定时器" not in msg, (st, msg)
 ok("不是本项目签的证书(没有 acme.sh) → 不查定时器")
 
 st, _n, msg = run_cert(acme=True, soon=True, timer=("not-found", "inactive"))
-assert st == "warn" and "14 天内" in msg and "没在跑" in msg and "pdg lan renew" in msg, (st, msg)
+assert st == "warn" and "14 天内" in msg and "未在运行" in msg and "pdg lan renew" in msg, (st, msg)
 ok("临期 + 定时器没在跑 → 一句话里两件事都说")
 
 st, _n, msg = run_cert(acme=True, soon=True)
-assert st == "warn" and "14 天内" in msg and "续了没成" in msg and "journalctl -u pdg-lan-cert" in msg, (st, msg)
+assert st == "warn" and "14 天内" in msg and "续期未成功" in msg and "journalctl -u pdg-lan-cert" in msg, (st, msg)
 ok("临期 + 定时器在跑 → 指向续期日志")
 
 

@@ -111,7 +111,7 @@ else:
         "enabled+active+elapsed+infinity → 判 %s(应为 fail)" % st)
     (ok if "没有安排下一次运行" in text else bad)(
         "文案说清了是什么问题(实得: %s)" % text[:60])
-    (ok if "健康检查定时器" in text or "健康自检" in title or "健康检查" in title else bad)(
+    (ok if "健康检查" in text or "健康自检" in title or "健康检查" in title else bad)(
         "文案指名是健康检查定时器")
 
 print()

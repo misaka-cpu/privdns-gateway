@@ -566,7 +566,7 @@ def doctor_layer(model, bad_order):
         with open(checks.CUSTOM_DIRECT_FILE, "w", encoding="utf-8") as fh:
             fh.write("domain:dazn.com\n")
         level, _, detail = checks.check_rule_precedence()
-        if "dazn.com" in detail and "直连表" in detail:
+        if "dazn.com" in detail and "已设为直连" in detail:
             ok("doctor 报出「WDA 开着但该域名在直连表里, 对它不生效」")
         else:
             bad("直连表冲突没被报出来: (%s) %s" % (level, detail))
@@ -587,7 +587,7 @@ def doctor_layer(model, bad_order):
         put(mitm_model, legacy_mitm=["gs-loc.apple.com"])
         level, _, detail = checks.check_rule_precedence()
         if level == "warn" and "gs-loc.apple.com" in detail and "MITM" in detail \
-           and "退役" in detail and "__migrate" in detail and "关掉 WLOC" not in detail:
+           and "已停用" in detail and "sudo pdg migrate" in detail and "关掉 WLOC" not in detail:
             ok("doctor 认老机器上残留的 MITM 接管批, 并指向退役迁移(不再叫人去关一个不存在的开关)")
         else:
             bad("残留 MITM 压过用户规则没被报出来/建议不对: (%s) %s" % (level, detail))
@@ -610,7 +610,7 @@ def doctor_layer(model, bad_order):
         dup["route"]["rules"].append({"domain": ["www.a.example"], "outbound": "hk"})
         put(dup)
         level, _, detail = checks.check_rule_precedence()
-        if level == "warn" and "www.a.example" in detail and "自己" in detail:
+        if level == "warn" and "www.a.example" in detail and "其他自定义规则" in detail:
             ok("用户自己两条规则相互覆盖时如实说明(与自动规则分开说)")
         else:
             bad("用户自覆盖没被报出来: (%s) %s" % (level, detail))

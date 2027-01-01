@@ -260,7 +260,7 @@ def main():
         lv, _lab, detail = checks.check_rulesets()
         if lv != "fail" or "旧规则" not in detail:
             bad(f"遗留 .srs 未被 doctor 判 fail 并点名: {lv} {detail}")
-        if "pdg update" not in detail or "分流管理" not in detail:
+        if "也无法更新" not in detail or "分流管理" not in detail:
             bad(f"doctor 提示不具可操作性: {detail}")
         ok("doctor 提前预警遗留 .srs(点名 + 说明会挡住 update + 给出处理入口)")
 

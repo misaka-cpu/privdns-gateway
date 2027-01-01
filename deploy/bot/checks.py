@@ -180,10 +180,10 @@ def check_platform():
         if os.path.exists(PLATFORM_GUESSED):
             g, why = platform_hint()
             tip = ("; 线索: %s → 疑似 %s" % (why, g)) if g else ""
-            return ("warn", "平台", p + "(**推测**, 未确认) → 平台相关清理暂缓" + tip +
+            return ("warn", "平台", p + "（推测，未确认），平台相关清理暂缓" + tip +
                     "; 确认后运行: sudo pdg platform ios  或  sudo pdg platform android")
         return ("ok", "平台", p)
-    return ("warn", "平台", "平台标记缺失/非法 → 当前按 Android 安全回退(非已确认); 运行 sudo pdg 触发迁移落定")
+    return ("warn", "平台", "手机平台没有记录，暂按 Android 处理。请运行 sudo pdg platform ios 或 android 进行确认。")
 
 BOT_ENV = "/etc/privdns-gateway/bot.env"
 
@@ -229,7 +229,7 @@ def check_services():
     names = expected_services()
     bad = [s for s in names if _run(["systemctl", "is-active", s])[1].strip() != "active"]
     return ("fail", "服务", "未运行: " + ", ".join(bad)) if bad \
-        else ("ok", "服务", "/".join(names) + " 都在")
+        else ("ok", "服务", "/".join(names) + " 均在运行")
 
 
 def check_bot_credentials():
@@ -238,14 +238,12 @@ def check_bot_credentials():
     if st == "ready":
         act = _run(["systemctl", "is-active", "pdg-bot"])[1].strip()
         if act == "active":
-            return ("ok", "Bot 凭据", "token + 允许 id 均已配置, pdg-bot 运行中")
-        return ("fail", "Bot 凭据", "token + 允许 id 已配置, 但 pdg-bot 未运行(" + (act or "unknown") + ")")
+            return ("ok", "Bot 凭据", "已配置，Bot 正在运行")
+        return ("fail", "Bot 凭据", "token 和允许 id 已配置，但 Bot 未运行（" + (act or "unknown") + "）")
     if st == "partial":
         return ("fail", "Bot 凭据",
-                "只配了一项(token 与允许 id 必须成对): pdg-bot 起来了也不会响应任何人。"
-                "请用 <code>pdg-set-token</code> 补齐, 或把两项都留空以彻底禁用 bot。")
-    return ("info", "Bot 凭据", "未配置(token 与允许 id 都为空)→ pdg-bot 不启动, 属正常禁用态。"
-                               "需要用 Telegram 管理时运行 pdg-set-token 配置。")
+                "token 和允许 id 只配置了一项，Bot 不会响应任何人。请运行 pdg-set-token 补全；不使用 Bot 时，请将两项都留空。")
+    return ("info", "Bot 凭据", "未配置，Bot 未启用，属正常情况。如需使用 Telegram 管理，请运行 pdg-set-token。")
 
 def check_health_timer():
     """健康自检定时器**排不排得出下一次**。
@@ -267,16 +265,16 @@ def check_health_timer():
 
     en = _get(["is-enabled", T])
     if en is None:
-        return ("fail", NAME, "读不到 %s 的启用状态 —— 无法确认健康检查是否还在运行。" % T)
+        return ("fail", NAME, "无法读取 %s 的启用状态，无法确认健康检查是否在运行。" % T)
     if en not in ("enabled", "enabled-runtime", "static", "indirect"):
         # 用户显式停用过就不该当故障报; 但"根本没装"要说出来。
         if en in ("disabled", "masked"):
-            return ("info", NAME, "已停用(%s)。健康检查不会自动运行。" % en)
+            return ("info", NAME, "已停用（%s），不会自动进行健康检查。" % en)
         return ("fail", NAME, "启用状态异常: %s" % en)
 
     act = _get(["is-active", T])
     if act is None:
-        return ("fail", NAME, "读不到 %s 的运行状态 —— 无法确认健康检查是否还在运行。" % T)
+        return ("fail", NAME, "无法读取 %s 的运行状态，无法确认健康检查是否在运行。" % T)
 
     # 一次取齐; 任一属性读不出即 fail-closed(读不到 ≠ 没问题)。
     # 解析 KEY=VALUE 而不是按位取 `--value` 的输出: systemd **按它自己的规范顺序**打印,
@@ -285,7 +283,7 @@ def check_health_timer():
     vals = _get(["show", T, "-p", "ActiveState", "-p", "SubState",
                  "-p", "NextElapseUSecMonotonic", "-p", "NextElapseUSecRealtime"])
     if vals is None:
-        return ("fail", NAME, "读不到 %s 的 systemd 属性 —— 无法确认下一次运行时间。" % T)
+        return ("fail", NAME, "无法读取 %s 的 systemd 属性，无法确认下一次运行时间。" % T)
     props = {}
     for line in vals.split("\n"):
         if "=" in line:
@@ -295,14 +293,14 @@ def check_health_timer():
             "NextElapseUSecMonotonic", "NextElapseUSecRealtime")
     if not all(k in props for k in need):
         return ("fail", NAME,
-                "%s 的 systemd 属性不完整(缺 %s)—— 无法确认下一次运行时间。"
+                "%s 的 systemd 属性不完整（缺少 %s），无法确认下一次运行时间。"
                 % (T, ", ".join(k for k in need if k not in props)))
     a_state = props["ActiveState"]; sub = props["SubState"]
     nxt_mono = props["NextElapseUSecMonotonic"]; nxt_real = props["NextElapseUSecRealtime"]
 
     if act != "active" or a_state != "active":
         return ("fail", NAME,
-                "定时器已启用却没在运行(%s)。健康检查不会自动运行。"
+                "定时器已启用，但未在运行（%s），不会自动进行健康检查。"
                 % (a_state or act or "unknown"))
 
     def _finite(v):
@@ -317,9 +315,7 @@ def check_health_timer():
 
     if sub == "elapsed" or not has_next:
         return ("fail", NAME,
-                "健康检查定时器没有安排下一次运行。它看上去是启用且在运行的, 但不会再触发 —— "
-                "服务异常时你不会收到通知。跑 <code>sudo pdg migrate</code> 让它重新排程"
-                "(它会先建快照并保存服务前像; <code>pdg __migrate</code> 是内部入口, 不要手打)。")
+                "健康检查没有安排下一次运行，服务异常时不会收到通知。请运行 sudo pdg migrate 重新安排。")
 
     # 具体的绝对时间只进诊断日志: 机器是 UTC 而人按本地时区读, 摆出来容易看错四五个小时。
     sys.stderr.write("health-timer: sub=%s next_mono=%s next_real=%s\n"
@@ -350,26 +346,25 @@ def check_core_version(_bin=None, _pin=None):
     b = _bin or MIHOMO_BIN
     want = _pin if _pin is not None else _pinned_mihomo_ver()
     if not want:
-        return ("warn", name, "读不到 lib/versions.sh 里的 MIHOMO_VER —— 本项无结论")
+        return ("warn", name, "无法读取 lib/versions.sh 中的指定版本，无法判断。")
     if not os.path.exists(b):
-        return ("fail", name, "%s **不存在**(核心内核不在, 这台机器现在是坏的)" % b)
+        return ("fail", name, "%s 不存在，代理无法工作。" % b)
     rc, out, err = _run([b, "-v"])
     if rc != 0:
-        return ("fail", name, "%s -v **退出码非零**(rc=%s) —— 它打印出来的版本号不算数" % (b, rc))
+        return ("fail", name, "%s 无法正常运行（退出码 %s），无法确认版本。" % (b, rc))
     m = re.search(r"v?(\d+\.\d+\.\d+)", (out or "") + (err or ""))
     if not m:
-        return ("fail", name, "%s -v 的输出里**读不出版本号**" % b)
+        return ("fail", name, "%s 未输出版本号，无法确认版本。" % b)
     got = "v" + m.group(1)
     if got != (want if want.startswith("v") else "v" + want):
         fv, unreadable = _kernel_follow_version(b, want)
         if fv and fv == got:
-            return ("ok", name, "%s ✓(跟随上游: 与本机跟随记录一致; 发布钉值是 %s)" % (got, want))
+            return ("ok", name, "%s ✓（跟上游，与本机记录一致；本项目指定的版本是 %s）" % (got, want))
         if unreadable:
-            return ("warn", name, "自报 %s, 发布钉值是 %s; 本机跟随记录读不到(要 root), 判不出它是不是跟随上游装上的"
-                                  " —— 本项无结论, 用 `sudo pdg doctor` 看" % (got, want))
-        return ("fail", name, "自报版本 %s 与钉死版 %s **不符** —— `sudo pdg update` 会把它换回来"
+            return ("warn", name, "当前 %s，本项目指定 %s。读取本机记录需要 root 权限，请运行 sudo pdg doctor。" % (got, want))
+        return ("fail", name, "当前版本 %s 与指定版本 %s 不一致。请运行 sudo pdg update 恢复。"
                 % (got, want))
-    return ("ok", name, "%s ✓(自报版本与钉死版一致; 文件内容另见「mihomo 二进制」)" % got)
+    return ("ok", name, "%s ✓（与指定版本一致）" % got)
 
 
 def _kernel_follow_version(b, pin):
@@ -422,11 +417,11 @@ def check_mihomo_binary(_bin=None, _pin=None, _arch=None):
     arch = _arch if _arch is not None else _host_arch()
     shas = _pinned_mihomo_bin_shas()
     if arch not in shas:
-        return ("warn", name, "架构 %s 不在钉值表里(已钉: %s)—— 本项无结论"
+        return ("warn", name, "没有 %s 的校验值（现有: %s），无法判断。"
                 % (arch, "/".join(sorted(shas)) or "无"))
     pin = _pin if _pin is not None else shas.get(arch, "")
     if not pin:
-        return ("warn", name, "读不到 %s 的二进制钉死摘要 —— 本项无结论" % arch)
+        return ("warn", name, "无法读取 %s 的校验值，无法判断。" % arch)
     try:
         h = hashlib.sha256()
         with open(b, "rb") as f:
@@ -434,19 +429,16 @@ def check_mihomo_binary(_bin=None, _pin=None, _arch=None):
                 h.update(chunk)
         got = h.hexdigest()
     except OSError as e:
-        return ("fail", name, "读不到 %s(%s)" % (b, e.strerror or e.errno))
+        return ("fail", name, "无法读取 %s（%s）" % (b, e.strerror or e.errno))
     if got == pin:
-        return ("ok", name, "内容与官方钉值一致 ✓(sha256 %s…)" % got[:12])
+        return ("ok", name, "文件与官方版本一致 ✓（sha256 %s…）" % got[:12])
     fv, unreadable = _kernel_follow_version(b, _pinned_mihomo_ver() if _pin is None else "")
     if fv:
-        return ("ok", name, "内容与本机跟随记录一致 ✓(跟随上游 %s, sha256 %s…; 记录换核时与上游 asset digest "
-                            "核对过; 不是发布钉值, 也没经过项目的 E2E)" % (fv, got[:12]))
+        return ("ok", name, "文件与官方版本一致 ✓（跟上游 %s，sha256 %s…；更换时已与官方摘要核对，未经本项目测试）" % (fv, got[:12]))
     if unreadable:
-        return ("warn", name, "内容不等于发布钉值(实得 %s…), 本机跟随记录读不到(要 root), 判不出它是不是跟随上游"
-                              "装上的 —— 本项无结论, 用 `sudo pdg doctor` 看" % got[:12])
+        return ("warn", name, "文件与指定版本不同（现为 %s…）。读取本机记录需要 root 权限，请运行 sudo pdg doctor。" % got[:12])
     return ("fail", name,
-            "二进制**内容**与官方钉值不一致: 实得 %s…, 钉死 %s… —— "
-            "同一个版本号下内容被换过(或安装时跳过了校验)。`sudo pdg update` 会重下并修复。"
+            "文件与官方版本不一致（现为 %s…，应为 %s…），可能被替换过，或安装时跳过了校验。请运行 sudo pdg update 重新下载。"
             % (got[:12], pin[:12]))
 
 # mosdns 的钉死版本。**从 lib/versions.sh 读**, 不在这里写第二份 —— 两处手写必然漂,
@@ -509,22 +501,21 @@ def check_mosdns_version():
     # 一个起不来的 mosdns 照样能打印自己的版本, 那不是"版本对得上", 那是"它崩之前说了句话"。
     if rc != 0:
         return ("warn", name,
-                "%s version 退出码非 0(rc=%s)—— 本项无结论。命令失败时它打印的版本号不算证据。"
+                "%s 无法正常运行（退出码 %s），无法确认版本。"
                 % (MOSDNS_BIN, rc))
     # 只认 stdout: 版本号出现在 stderr 里, 说明它是在报错的路上顺带说的, 同样不是成功证据。
     m = re.search(r"v\d+\.\d+\.\d+", out or "")
     if not m:
-        return ("warn", name, "解析不出版本(stdout 里没有版本串)—— 本项无结论")
+        return ("warn", name, "mosdns 未输出版本号，无法确认版本。")
     cur = m.group(0)
     if not pinned:
-        return ("warn", name, "跑的是 %s, 但读不到 lib/versions.sh 里的钉死值 —— 无从对照" % cur)
+        return ("warn", name, "当前 %s，无法读取指定版本，无法比较。" % cur)
     # **精确匹配**, 不用子串: 期望 v5.3.4 时跑着 v5.3.40 也会被子串判成命中,
     # 而这类错判只在版本号进位到两位数时出现, 极难发现(见 tests/test-version-match.sh)。
     if cur == pinned:
-        return ("ok", name, "%s ✓(钉死值; 上游近乎停摆, 有意不自动跟随)" % cur)
+        return ("ok", name, "%s ✓（与指定版本一致）" % cur)
     return ("warn", name,
-            "跑的是 %s, 钉死的是 %s —— 两边不一致。不自动处理: mosdns 换不换版本是需要"
-            "权衡的决定, 不是例行操作。" % (cur, pinned))
+            "当前 %s 与指定版本 %s 不一致，不会自动更换。" % (cur, pinned))
 
 
 def check_mosdns_binary(_bin=None, _pin=None, _arch=None):
@@ -546,11 +537,11 @@ def check_mosdns_binary(_bin=None, _pin=None, _arch=None):
     arch = _arch if _arch is not None else _host_arch()
     shas = _pinned_mosdns_bin_shas()
     if arch not in shas:
-        return ("warn", name, "架构 %s 不在钉值表里(已钉: %s)—— 本项无结论"
+        return ("warn", name, "没有 %s 的校验值（现有: %s），无法判断。"
                 % (arch, "/".join(sorted(shas)) or "无"))
     pin = _pin if _pin is not None else shas.get(arch, "")
     if not pin:
-        return ("warn", name, "读不到 %s 的二进制钉死摘要 —— 本项无结论" % arch)
+        return ("warn", name, "无法读取 %s 的校验值，无法判断。" % arch)
     try:
         h = hashlib.sha256()
         with open(b, "rb") as f:
@@ -559,19 +550,18 @@ def check_mosdns_binary(_bin=None, _pin=None, _arch=None):
         got = h.hexdigest()
     except OSError as e:
         # mosdns 是必需运行组件: 它的二进制读不到不是"存疑", 是这台机器有问题。
-        return ("fail", name, "读不到 %s(%s)" % (b, e.strerror or e.errno))
+        return ("fail", name, "无法读取 %s（%s）" % (b, e.strerror or e.errno))
     if got == pin:
-        return ("ok", name, "内容与官方钉值一致 ✓(sha256 %s…)" % got[:12])
+        return ("ok", name, "文件与官方版本一致 ✓（sha256 %s…）" % got[:12])
     # 只出短前缀: 完整摘要在 lib/versions.sh 里, doctor 上并排两串 64 位十六进制没人会去比。
     return ("fail", name,
-            "二进制内容与官方钉值**不一致**: 实得 %s…, 钉死 %s… —— "
-            "同一个版本号下内容被换过(或安装时跳过了校验)。" % (got[:12], pin[:12]))
+            "文件与官方版本不一致（现为 %s…，应为 %s…），可能被替换过，或安装时跳过了校验。" % (got[:12], pin[:12]))
 
 
 def check_dot_arecord():
     d = _dot_domain(); sip = _server_ip()
     if not d or not sip:
-        return ("warn", "DoT A 记录", "域名或本机 IP 读不到")
+        return ("warn", "DoT A 记录", "无法读取 DoT 域名或本机 IP。")
     _, out, _ = _run(["dig", "+short", "+time=3", "+tries=1", "@1.1.1.1", d, "A"])
     ips = [x for x in out.split() if re.match(r"^\d+\.\d+\.\d+\.\d+$", x)]
     if sip in ips:
@@ -616,9 +606,7 @@ def check_cert_dir_sync():
     hook_dir = os.path.realpath(_profile("PDG_CERT_DIR") or HOOK_CERT_DIR_DEFAULT)
     if mos_dir != hook_dir:
         return ("fail", "证书路径一致性",
-                f"mosdns 读 {mos_dir}, 续期钩子写 {hook_dir} —— 续期不会更新 mosdns 在用的证书, "
-                f"到期当天 DoT 会静默失效(在那之前一切正常)。二选一: 把证书迁到 {hook_dir} "
-                f"并同步改 mosdns config 的 cert/key; 或在 profile.env 写 PDG_CERT_DIR={mos_dir}")
+                f"mosdns 使用 {mos_dir}，续期后写入 {hook_dir}，新证书不会生效，到期后手机将无法连接。请将证书移到 {hook_dir} 并修改 mosdns 配置中的 cert/key，或在 profile.env 中设置 PDG_CERT_DIR={mos_dir}")
     return ("ok", "证书路径一致性", f"{mos_dir} ✓")
 
 def check_internal_cidr():
@@ -630,12 +618,12 @@ def check_internal_cidr():
     except Exception:  # noqa: BLE001
         return ("fail", "内网卡段", f"{c} 不是合法 CIDR")
     if net.prefixlen == 0:
-        return ("fail", "内网卡段", f"{c} 等于全网, 会劫持所有来源!")
+        return ("fail", "内网卡段", f"{c} 包含所有地址，会接管所有来源的查询。")
     cgnat = ipaddress.ip_network("100.64.0.0/10")   # 运营商 CGNAT(RFC 6598), py<3.13 的 is_private 不含它
     if not (net.is_private or net.subnet_of(cgnat) or net == cgnat):
-        return ("fail", "内网卡段", f"{c} 是公网段, 危险")
+        return ("fail", "内网卡段", f"{c} 是公网地址，请改为内网卡的网段。")
     if net.prefixlen < 12:
-        return ("warn", "内网卡段", f"{c} 偏宽(/{net.prefixlen}), 建议收到内网卡精确 /16")
+        return ("warn", "内网卡段", f"{c} 范围过大，建议缩小到内网卡的 /16。")
     return ("ok", "内网卡段", c)
 
 def check_cidr_drift():
@@ -653,19 +641,18 @@ def check_cidr_drift():
     if not src:
         if nftv or mosv:
             return ("warn", "内网卡段一致性",
-                    "profile.env 里没有 PDG_INTERNAL_CIDR(老装尚未迁移)。当前实际生效: "
-                    "nft=%s / mosdns=%s。请运行 <code>sudo pdg migrate</code> 写入真源。"
-                    % (nftv or "读不到", mosv or "读不到"))
-        return ("warn", "内网卡段一致性", "profile.env 与 nft/mosdns 都读不到内网卡段")
+                    "profile.env 中没有内网卡段。当前生效: nft %s，mosdns %s。请运行 sudo pdg migrate 补充。"
+                    % (nftv or "无法读取", mosv or "无法读取"))
+        return ("warn", "内网卡段一致性", "无法从 profile.env、nft 和 mosdns 中读取内网卡段。")
     diff = []
     if nftv and nftv != src:
-        diff.append("nft=%s" % nftv)
+        diff.append("nft 为 %s" % nftv)
     if mosv and mosv != src:
-        diff.append("mosdns=%s" % mosv)
+        diff.append("mosdns 为 %s" % mosv)
     if diff:
         return ("fail", "内网卡段一致性",
-                "profile.env 记的是 %s, 但 %s —— 三处必须一致, 否则放行/分流/救援入口会各说各话。"
-                "请运行 <code>sudo pdg detect-cidr</code> 重新统一。" % (src, "、".join(diff)))
+                "内网卡段不一致: profile.env 为 %s，%s。防火墙、分流和救援页面可能无法正常工作，请运行 "
+                "sudo pdg detect-cidr 统一。" % (src, "、".join(diff)))
     # 四方的最后一方: 本机是否真有一个落在这个段里的地址。没有不一定是错(手机不在线时该段
     # 可能只在对端出现), 所以只提示, 不判失败。
     try:
@@ -676,7 +663,7 @@ def check_cidr_drift():
     local = [ipaddress.ip_address(a) for a in re.findall(r"inet ([0-9.]+)/", addrs or "")]
     if local and not any(a in net for a in local):
         return ("ok", "内网卡段一致性",
-                "%s(三处一致; 本机网卡地址不在该段内 —— 内网卡为对端下发时属正常)" % src)
+                "%s（各处一致；本机没有该网段的地址，属正常情况）" % src)
     return ("ok", "内网卡段一致性", "%s(profile.env / nft / mosdns 三处一致)" % src)
 
 
@@ -754,20 +741,20 @@ def check_nft():
     """
     v = _nft_view()
     if not v.disk_ok:
-        return ("fail", "防火墙", "磁盘上的防火墙配置无效: %s" % v.disk_why)
+        return ("fail", "防火墙", "防火墙配置文件无效: %s" % v.disk_why)
     if v.audit is None:
         # 读不到内核 = 不知道现在到底放行了什么。这里必须 fail-closed: 上一版返回
         # warn "读不到 nftables", 于是"防火墙被整个卸了"和"一切正常"在报告里同色。
-        return ("fail", "防火墙", "读不到内核里的防火墙规则(%s) —— 无法确认放行是否生效"
+        return ("fail", "防火墙", "无法读取当前的防火墙规则（%s），无法确认端口是否已放行。"
                 % (v.kern_why or "原因未知"))
     core = v.audit.of_kind("table", "missing", "source", "order", "verdict", "leak")
     if core:
-        return ("fail", "防火墙", "; ".join(core))
+        return ("fail", "防火墙", "；".join(core))
     extra = v.audit.of_kind("socks")
     if extra:
         # 专项功能: 报出来, 但不是核心链路故障 —— 它不该让"手机能不能上网"这件事变红。
-        return ("warn", "防火墙", "; ".join(extra) + "(不影响手机基础链路)")
-    return ("ok", "防火墙", platform_ports_text() + " 仅限内网卡来源")
+        return ("warn", "防火墙", "；".join(extra) + "（不影响手机上网）")
+    return ("ok", "防火墙", platform_ports_text() + "，仅允许内网卡访问")
 
 
 TS_IFACE = "tailscale0"
@@ -841,12 +828,12 @@ def check_tailscale_isolation():
     """
     v = _nft_view()
     if not v.disk_ok:
-        return ("fail", "Tailscale 入口隔离", "磁盘上的防火墙配置无效: %s" % v.disk_why)
+        return ("fail", "Tailscale 入口隔离", "防火墙配置文件无效: %s" % v.disk_why)
     import nftlive
     obj, why = nftlive.read_kernel(runner=lambda cmd: _run(cmd, 15))
     if obj is None:
         return ("fail", "Tailscale 入口隔离",
-                "读不到内核里的防火墙规则(%s) —— 无法确认隔离是否生效" % (why or "原因未知"))
+                "无法读取当前的防火墙规则（%s），无法确认隔离是否生效。" % (why or "原因未知"))
     pos = _ts_isolation_scan(obj)
     if not pos:
         return ("fail", "Tailscale 入口隔离", "内核里没有 inet pdg 的规则")
@@ -862,8 +849,8 @@ def check_tailscale_isolation():
             bad.append("%s 的排除规则排在来源匹配之后(第 %d 条 > 第 %d 条)" % (ch, ex, src))
     if bad:
         return ("fail", "Tailscale 入口隔离",
-                "; ".join(bad) + " —— tailnet 流量可能被当成内网卡来源接管")
-    return ("ok", "Tailscale 入口隔离", "prerouting/input 均在来源匹配前排除 %s" % TS_IFACE)
+                "；".join(bad) + "，来自 Tailscale 的流量可能会进入代理")
+    return ("ok", "Tailscale 入口隔离", "已隔离，来自 Tailscale 的流量不会进入代理")
 
 
 # 三个探测点列成常量: 测试可以指到临时文件, 免得为了造"src_valid_mark=1 且没有
@@ -928,32 +915,29 @@ def check_tailscale_residue():
         with open(PROC_NET_DEV, encoding="utf-8") as f:
             has_if = any(l.strip().startswith("tailscale0:") for l in f)
     except OSError:
-        return ("warn", name, "读不到 %s, 无法判断 tailscale0 是否还在, 本项无结论" % PROC_NET_DEV)
+        return ("warn", name, "无法读取 %s，无法判断 tailscale0 是否存在。" % PROC_NET_DEV)
     if has_if:
         return ("ok", name, "tailscale0 仍在, 不适用(装着的时候这些都是正常状态)")
     installed, why = _tailscale_installed()
     if installed:
         # 接口不在但包还在 —— 这是 down / 停服 / 从没 up 过, 不是残留。
         return ("ok", name,
-                "没有 tailscale0, 但 Tailscale 还装着(%s) —— 这是 `tailscale down`、"
-                "tailscaled 停着或还没 `tailscale up`, 不是卸载残留, 本项不适用。" % why)
+                "Tailscale 已安装但未连接（%s），不是卸载残留，无需检查。" % why)
     bad = []
     try:
         with open(SRC_VALID_MARK, encoding="utf-8") as f:
             if f.read().strip() == "1":
-                bad.append("net.ipv4.conf.all.src_valid_mark 仍是 1(Tailscale 改的, 它不会自己还原; "
-                           "重启会变回 0 —— 于是重启前后行为不一致)。"
-                           "确认不再用 Tailscale 就: sysctl -w net.ipv4.conf.all.src_valid_mark=0")
+                bad.append("net.ipv4.conf.all.src_valid_mark 仍为 1（由 Tailscale 修改，重启后恢复为 0）。"
+                           "确认不再使用 Tailscale 后，请运行 sysctl -w net.ipv4.conf.all.src_valid_mark=0")
     except OSError:
         pass                      # 内核没这个参数(旧内核/容器)—— 不是问题, 不报
     if os.path.exists(TAILSCALE_BIN):
         # 走到这里 dpkg 已经明确不认领它了, 删它不会弄破任何包。
-        bad.append("%s 仍在(apt purge 之后的残留, dpkg 查不到归属) —— " % TAILSCALE_BIN +
-                   "`command -v tailscale` 还能找到它, 按命令是否存在做判断的脚本会被骗。"
-                   "确认不用了就: rm -f /usr/bin/tailscale")
+        bad.append("%s 是卸载后残留的文件，" % TAILSCALE_BIN +
+                   "部分脚本会误以为 Tailscale 仍已安装。确认不再使用后，请运行 rm -f /usr/bin/tailscale")
     if bad:
-        return ("warn", name, "; ".join(bad))
-    return ("ok", name, "没有 tailscale0, 也没有留下 src_valid_mark / 残留二进制")
+        return ("warn", name, "；".join(bad))
+    return ("ok", name, "没有残留")
 
 
 def _tailscaled_port(txt):
@@ -1028,14 +1012,13 @@ def check_tailnet_direct_port():
     if not m:
         return None                       # SSH 没收紧为 tailnet, 整项不适用
     allowed = int(m.group(1))
-    unresolved = ("放行了 UDP %d, 但%s —— **本项无结论**: 取不到声明的端口, 就没法判断这条"
-                  "放行是否还指着 tailscaled 在用的那个口。没装 Tailscale、或不是 deb 装的, "
-                  "属于正常情形, 不必处理。" % (allowed, "%s"))
+    unresolved = ("已放行 UDP %d，但%s，无法判断 tailscaled 是否使用该端口。未安装 Tailscale，或不是通过 deb "
+                  "安装时，属正常情况。" % (allowed, "%s"))
     try:
         with open(TAILSCALED_DEFAULTS, encoding="utf-8") as f:
             txt = f.read()
     except OSError as e:
-        return ("warn", name, unresolved % ("读不到 %s(%s)" % (TAILSCALED_DEFAULTS, e.strerror or e)))
+        return ("warn", name, unresolved % ("无法读取 %s（%s）" % (TAILSCALED_DEFAULTS, e.strerror or e)))
     actual, why = _tailscaled_port(txt)
     if actual is None:
         return ("warn", name, unresolved % why)
@@ -1043,16 +1026,10 @@ def check_tailnet_direct_port():
         return ("ok", name,
                 "放行的 UDP %d 与 %s 里声明的端口一致。" % (allowed, TAILSCALED_DEFAULTS))
     return ("warn", name,
-            "防火墙放行的是 UDP %d, 而 %s 里声明的是 PORT=%d —— 两边对不上。"
-            "于是 %d 那条成了没有监听者的陈旧放行, 而声明在用的 %d 被 input 链丢掉。"
-            "后果是 `pdg ssh-source tailnet` 本来要消除的冷启动窗口又回来了: 空闲一段之后"
-            "第一次 SSH 会超时。"
-            "**`pdg ssh-source tailnet` 目前只生成 41641, 跟不了自定义端口。**"
-            "要恢复默认: 先把 %s 改回 PORT=41641, 重启 tailscaled, 再重新应用一次 tailnet "
-            "SSH 来源策略。要坚持用 %d: 得按运维流程人工把 /etc/nftables.conf 里那一行对齐, "
-            "本命令不会替你处理。"
-            % (allowed, TAILSCALED_DEFAULTS, actual, allowed, actual,
-               TAILSCALED_DEFAULTS, actual))
+            "防火墙放行的是 UDP %d，而 %s 中配置的是 PORT=%d，两者不一致，空闲一段时间后第一次 SSH 会超时。"
+            "sudo pdg ssh-source tailnet 只支持 41641 端口。如需恢复默认，请将 %s 改回 PORT=41641，"
+            "重启 tailscaled，再重新运行一次该命令；如需继续使用 %d，请手动修改 /etc/nftables.conf 中的对应规则。"
+            % (allowed, TAILSCALED_DEFAULTS, actual, TAILSCALED_DEFAULTS, actual))
 
 
 def _filesha(path):
@@ -1091,20 +1068,20 @@ def check_redirect():
     v = _nft_view()
     if not v.disk_ok or v.audit is None:
         # 读不到就说读不到, 不猜。核心故障由 check_nft 报, 这里不重复。
-        return ("warn", "代理入口", "读不到 nftables, 无法确认 80/443 是否 REDIRECT 到 mihomo。")
+        return ("warn", "代理入口", "无法读取防火墙规则，无法确认 80/443 是否已转到 mihomo。")
     if "prerouting" not in v.audit.evaluated:
         # 表/链没到能查 prerouting 的地步 —— 那是 check_nft 的根因, 这里只说没结论。
         bad = v.audit.of_kind("redirect")
         if bad:
-            return ("fail", "代理入口", "; ".join(bad))
-        return ("warn", "代理入口", "读不到 prerouting 链, 无法确认 80/443 是否 REDIRECT。")
+            return ("fail", "代理入口", "；".join(bad))
+        return ("warn", "代理入口", "无法读取 prerouting 链，无法确认 80/443 是否已转到 mihomo。")
     bad = v.audit.of_kind("redirect")
     if bad:
         return ("fail", "代理入口",
-                "; ".join(bad) + " —— 代理链路不通(规则可能被误删)。"
-                "修复: nft add rule inet pdg prerouting ip saddr <内网段> tcp dport "
-                "{ 80, 443 } redirect to :%d, 并写回 %s。" % (port, NFT_CONF))
-    return ("ok", "代理入口", "内网卡 80/443 已 REDIRECT → mihomo :%d" % port)
+                "；".join(bad) + "。手机无法使用代理，规则可能被删除。修复: 运行 "
+                                 "nft add rule inet pdg prerouting ip saddr <内网段"
+                                 "> tcp dport { 80, 443 } redirect to :%d ，并将该规则写入 %s。" % (port, NFT_CONF))
+    return ("ok", "代理入口", "内网卡的 80/443 已转到 mihomo（端口 %d）" % port)
 
 
 def check_gms():
@@ -1138,11 +1115,10 @@ def check_gms():
     # (那次测试只证明"HTTP 请求到没到达网关", 从不声称 Google Play 推送正常)。
     v = _nft_view()
     if not v.disk_ok or v.audit is None or "gms" not in v.audit.evaluated:
-        return ("warn", "GMS 推送", "读不到 nft prerouting 链, 无法确认 5228-5230 是否已 REDIRECT。")
+        return ("warn", "GMS 推送", "无法读取 prerouting 链，无法确认 5228-5230 是否已转到 mihomo。")
     bad = v.audit.of_kind("gms")
     if bad:
-        return ("warn", "GMS 推送", "; ".join(bad) + " —— 检查防火墙模板是否生效"
-                "(不影响手机基础链路)。")
+        return ("warn", "GMS 推送", "；".join(bad) + "。请检查防火墙配置，不影响手机上网。")
     return ("ok", "GMS 推送", "GMS/FCM 5228-5230 已启用(nft REDIRECT→mihomo 嗅探)")
 
 def _internal_seq_block(conf):
@@ -1200,25 +1176,24 @@ def check_lan_proxy_routes():
         return None                   # 从来没配过这个功能
     on, _active = _lan_on()
     if not on:
-        return ("ok", name, "内网面板已停用 —— 不适用")
+        return ("ok", name, "内网面板已停用，无需检查")
     lp = _lanpanel()
     if lp is None:
-        return ("warn", name, "取不到 lanpanel 模块, 反代对账本次没跑")
+        return ("warn", name, "无法读取 lanpanel 模块，未检查反代配置")
     try:
         with open(LAN_CADDYFILE, encoding="utf-8") as f:
             live_txt = f.read()
     except OSError as e:
-        return ("warn", name, "读不到受管反代配置 %s(%s), 本项没跑成" % (LAN_CADDYFILE, e.__class__.__name__))
+        return ("warn", name, "无法读取反代配置 %s（%s），未检查" % (LAN_CADDYFILE, e.__class__.__name__))
     try:
         want_txt = lp.render_caddy(cfg, LAN_CERT_DIR)
     except Exception as e:  # noqa: BLE001  含 PanelError: 面板表自己就不合法
-        return ("warn", name, "面板表渲不出反代配置(%s), 对账本次没跑" % e)
+        return ("warn", name, "无法根据面板表生成反代配置（%s），未检查" % e)
 
     live, want = _lan_route_projection(live_txt), _lan_route_projection(want_txt)
     if want and not live:
         return ("fail", name,
-                "面板表有 %d 个站点, 而受管反代配置里一个都解析不到 —— 反代此刻不按面板表工作。"
-                "跑 sudo pdg lan render 后重启 pdg-lan。" % len(want))
+                "面板表中有 %d 个站点，但反代配置中一个也没有，面板无法打开。请运行 sudo pdg lan render，然后重启 pdg-lan。" % len(want))
     missing = sorted(h for h in want if h not in live)
     extra = sorted(h for h in live if h not in want)
     drift = sorted(h for h in want if h in live and live[h] != want[h])
@@ -1226,15 +1201,15 @@ def check_lan_proxy_routes():
         return ("ok", name, "反代路由与面板表逐条一致(%d 个站点)" % len(want))
     parts = []
     if extra:
-        parts.append("反代仍在服务面板表里没有的 %s —— 那些面板已经被移除, 而反代还在转发"
+        parts.append("反代仍在转发已移除的面板 %s"
                      % ", ".join(extra[:3]))
     if missing:
-        parts.append("反代缺少面板表里的 %s —— 那些面板打不开, 而白名单是按表放行的, 看着一切正常"
+        parts.append("反代配置中缺少面板 %s，无法打开"
                      % ", ".join(missing[:3]))
     if drift:
-        parts.append("上游对不上: %s" % ", ".join(
-            "%s(反代→%s, 表→%s)" % (h, live[h], want[h]) for h in drift[:3]))
-    return ("fail", name, "; ".join(parts) + "。跑 sudo pdg lan render 后重启 pdg-lan。")
+        parts.append("上游地址不一致: %s" % ", ".join(
+            "%s（反代为 %s，面板表为 %s）" % (h, live[h], want[h]) for h in drift[:3]))
+    return ("fail", name, "；".join(parts) + "。请运行 sudo pdg lan render，然后重启 pdg-lan。")
 
 
 def _adblock_intent():
@@ -1264,27 +1239,25 @@ def check_adblock():
     except OSError as e:
         if not intent and not os.path.exists(ADBLOCK_STATE_DIR):
             return None                            # 从来没用过这个功能, 整项不适用
-        return ("warn", name, "读不到 %s(%s) —— 本项无结论" % (MOSDNS_CONF, e.__class__.__name__))
+        return ("warn", name, "无法读取 %s（%s），无法判断。" % (MOSDNS_CONF, e.__class__.__name__))
 
     n_pl = conf.count(">>> pdg-adblock managed block (plugins)")
     n_sq = conf.count(">>> pdg-adblock managed block (internal_sequence)")
     if n_pl == 0 and n_sq == 0:
         if intent:
-            return ("fail", name, "profile 里写着已启用, 但 mosdns 配置里根本没有去广告受管块 "
-                                  "—— 意图与实际状态不一致。跑 sudo pdg update 装上受管块。")
+            return ("fail", name, "已设为启用，但 mosdns 配置中没有去广告规则，未生效。请运行 sudo pdg update 修复。")
         return None                                # 没装也没启用: 不适用, 不显示
     if n_pl != 1 or n_sq != 1:
-        return ("fail", name, "去广告受管块数量异常(plugins=%d sequence=%d)—— 半安装或重复安装, "
-                              "请人工核对 %s。" % (n_pl, n_sq, MOSDNS_CONF))
+        return ("fail", name, "mosdns 配置中的去广告规则数量异常（plugins=%d，sequence=%d），"
+                              "可能安装不完整或重复安装，请检查 %s。" % (n_pl, n_sq, MOSDNS_CONF))
 
     # 位置: 必须排在缓存命中终止点之前。排在其后, 缓存命中时整条判据不会被执行。
     seq = conf.split("- tag: internal_sequence", 1)[-1].split(chr(10) + "  - tag: ", 1)[0]
     ipos, cpos = seq.find("adblock"), seq.find("$lazy_cache")
     if ipos < 0 or cpos < 0:
-        return ("warn", name, "解析不出受管块与缓存的相对位置 —— 本项无结论")
+        return ("warn", name, "无法确认去广告规则与缓存的先后顺序，无法判断。")
     if ipos > cpos:
-        return ("fail", name, "去广告判据排在 $lazy_cache 之后 —— 缓存命中会绕过阻断"
-                              "(lazy_cache_ttl 86400, 最长一天)。")
+        return ("fail", name, "去广告规则的位置不正确，已缓存的域名最长一天内不会被阻断。")
 
     missing = [p for p in (os.path.join(ADBLOCK_STATE_DIR, "infra_allow.txt"),
                            os.path.join(ADBLOCK_STATE_DIR, "effective_block.txt"),
@@ -1316,26 +1289,23 @@ def check_adblock():
 
     if not intent:
         if eff_b > 0 or eff_l > 0:
-            return ("fail", name, "profile 里是停用, 但生效中的表还有 %d+%d 条 —— "
-                                  "状态漂移, 跑 sudo pdg adblock disable 收敛。" % (eff_b, eff_l))
+            return ("fail", name, "已设为停用，但仍有 %d 条规则在生效。请运行 "
+                                  "sudo pdg adblock disable。" % (max(eff_b, 0) + max(eff_l, 0)))
         if closure is not None and not closure.get("complete"):
-            return ("warn", name, "未启用。另: 基础设施保护列表**不完整**(%s)—— 这台机器上"
-                                  "能不能安全启用去广告, 本项**无结论**。" % closure.get("detail", ""))
-        return ("ok", name, "未启用(受管块在位, 生效表为空 —— 解析行为与不装这个功能时一致)")
+            return ("warn", name, "未启用。无法确定证书续期所用的域名（%s），无法判断启用后是否会误拦。" % closure.get("detail", ""))
+        return ("ok", name, "未启用")
 
     if eff_b <= 0 and eff_l <= 0:
-        return ("fail", name, "profile 里写着已启用, 但生效中的表是空的 —— 此刻一条都拦不住。"
-                              "跑 sudo pdg adblock update 取表, 或 disable 把意图也改掉。")
+        return ("fail", name, "已启用，但规则表为空，未阻断任何域名。请运行 sudo pdg adblock update 更新规则。")
     # 已启用 + 闭包不完整 = 那个 provider 的 API 域名此刻可能正被第三方表拦着,
     # 而证书续期的失败是静默的。这是 fail, 不是 warn。
     if closure is not None and not closure.get("complete"):
-        return ("fail", name, "已启用, 但基础设施保护列表**不完整**(%s)—— 该 provider 的 API "
-                              "域名可能被第三方表拦掉, 证书续期会静默失败。"
-                              "跑 sudo pdg adblock disable, 或改用受支持的 DNS provider。"
+        return ("fail", name, "已启用，但无法确定证书续期所用的域名（%s），可能被误拦，导致证书续期失败。"
+                              "请运行 sudo pdg adblock disable，或改用受支持的 DNS provider。"
                               % closure.get("detail", ""))
     ab = ab_mod
     if ab is None:
-        return ("warn", name, "取不到 adblock 模块, 表龄与来源本次没查(拦截本身仍在生效)")
+        return ("warn", name, "去广告正在生效，但无法读取规则的更新时间和来源")
     stale = ab.list_is_stale(ADBLOCK_STATE_DIR)
     meta = ab.read_meta(ADBLOCK_STATE_DIR)
     note = ""
@@ -1345,15 +1315,13 @@ def check_adblock():
     except OSError:
         pass
     if stale is None:
-        return ("warn", name, "已启用(block %d / list %d 条), 但读不出表的更新时间 —— "
-                              "是否过期本项无结论。" % (eff_b, eff_l))
+        return ("warn", name, "已启用（自定义 %d 条，规则表 %d 条），无法读取规则表的更新时间，无法判断是否过期。" % (eff_b, eff_l))
     if stale:
-        return ("warn", name, "已启用(block %d / list %d 条), 但第三方表更新于 %s, 已经过期 —— "
-                              "跑 sudo pdg adblock update。" % (eff_b, eff_l, meta.get("updated", "?")))
-    msg = "已启用: 用户 block %d 条 + 第三方表 %d 条, 更新于 %s" % (eff_b, eff_l, meta.get("updated", "?"))
+        return ("warn", name, "已启用（自定义 %d 条，规则表 %d 条），规则表更新于 %s，已过期。请运行 "
+                              "sudo pdg adblock update。" % (eff_b, eff_l, meta.get("updated", "?")))
+    msg = "已启用: 自定义 %d 条，规则表 %d 条，更新于 %s" % (eff_b, eff_l, meta.get("updated", "?"))
     if note:
-        return ("warn", name, msg + "。⚠️ 基础设施白名单有枚举不到的类别(不猜, 也不放行整个"
-                                    "公共域): %s —— 这些域名不在保护内。" % note)
+        return ("warn", name, msg + "。⚠️ 以下服务的域名可能被误拦: %s" % note)
     return ("ok", name, msg)
 
 
@@ -1373,7 +1341,7 @@ def check_mosdns_ratelimit():
     只读; 任一不符 → warn(不 fail, 老装未迁移或高度自定义配置属合法缺席)。"""
     conf = _mos()
     if not conf:
-        return ("warn", "限流", "读不到 mosdns 配置")
+        return ("warn", "限流", "无法读取 mosdns 配置")
     # 1) 精确解析插件块参数(client_limiter / type: rate_limiter / args {...})
     m = re.search(r"-\s*tag:\s*client_limiter\s*\n\s*type:\s*rate_limiter\s*\n\s*args:\s*\{([^}]*)\}", conf)
     if not m:
@@ -1405,7 +1373,7 @@ def check_mosdns_ratelimit():
     step = re.search(r'matches:\s*"?!\$client_limiter"?[ \t]*\n\s*exec:\s*reject\s+5\b', blk_nc)
     if not step or (i_cache >= 0 and step.start() >= i_cache):
         return _RL_WARN
-    return ("ok", "限流", "单客户端 QPS 兜底已就位(rate_limiter qps200/burst400, reject 5, 缓存前)")
+    return ("ok", "限流", "已启用，每个客户端每秒最多 200 次查询")
 
 # ── 明确代理优先级(点名的出口域名必须先于 geosite_cn 判断)────────────────────
 _EP_FILES = ("/etc/mosdns/rules/custom_hijack.txt", "/etc/mosdns/rules/ruleset_hijack.txt")
@@ -1423,7 +1391,7 @@ def check_mosdns_explicit_proxy():
     产出这种配置, 出现即为真故障)。只读。"""
     conf = _mos()
     if not conf:
-        return ("warn", "指定域名优先级", "读不到 mosdns 配置")
+        return ("warn", "指定域名优先级", "无法读取 mosdns 配置")
     blk = _internal_seq_block(conf)
     # 找的是**真正的分派那一步**(`goto explicit_proxy_seq`), 不是任意一次 `explicit_proxy`
     # 的出现。v1.11.0 的去广告受管块里有一句 `!qname $explicit_proxy`(用户显式分流对第三方
@@ -1436,21 +1404,19 @@ def check_mosdns_explicit_proxy():
     has_seq = re.search(r"-\s*tag:\s*explicit_proxy_seq\s*\n\s*type:\s*sequence", conf)
     if not has_set or not has_seq or gi < 0:
         return ("warn", "指定域名优先级",
-                "这台机器的 /etc/mosdns/config.yaml **未迁移**(缺 explicit_proxy 域名集/序列/判断)"
-                ": bot 里用户指定要走出口的域名, 一旦被上游 geosite 归进 CN 就会返真实地址、不进 "
-                "mihomo, 内核里那条出口规则不会生效。跑 sudo pdg update 触发迁移; 若因配置是"
-                "自定义形态而被拒绝(不猜着改), 需手动在 internal_sequence 的 geosite_cn 判断"
-                "**之前**加 'qname $explicit_proxy → goto explicit_proxy_seq'。")
+                "/etc/mosdns/config.yaml 尚未更新（缺少 explicit_proxy 的域名集、序列或判断），"
+                "指定了出口的域名如被归为国内，会直连而不经过出口。请运行 sudo pdg update；"
+                "如因配置被手动修改过而未能更新，请在 internal_sequence 的 geosite_cn 判断之前手动加入 "
+                "'qname $explicit_proxy → goto explicit_proxy_seq'。")
     if ci >= 0 and gi > ci:
         return ("fail", "指定域名优先级",
-                "explicit_proxy 判断排在 geosite_cn **之后** —— 用户指定要走出口的域名会被判直连, "
-                "内核规则形同虚设。把该判断移到 geosite_cn 之前。")
+                "mosdns 配置中的规则顺序不正确，指定了出口的域名会直连。请将 explicit_proxy 移到 geosite_cn 之前。")
     missing = [f for f in _EP_FILES if f not in conf]
     if missing:
         return ("warn", "指定域名优先级",
                 "explicit_proxy 域名集缺文件: " + ", ".join(missing))
     return ("ok", "指定域名优先级",
-            "用户指定的域名规则先于 geosite_cn 判断(custom_hijack + ruleset_hijack)")
+            "指定了出口的域名优先于国内直连")
 
 
 PROFILE_ENV = "/etc/privdns-gateway/profile.env"
@@ -1491,14 +1457,13 @@ def check_ruleset_hijack():
     if have != want and drivable:
         lvl = "fail" if mode == "gfw" else "warn"
         return (lvl, "规则集生效状态",
-                "与启用中的规则集不同步(%s 模式): 规则集里的域名在 gfw 模式下不会被劫持到网关, "
-                "那些 RULE-SET 规则不会命中。跑 sudo pdg update 或在 bot 里刷新一次规则集即可重算。"
+                "与启用中的规则集不同步（%s 模式），gfw 模式下规则集中的域名不会转到网关，"
+                "对应的规则不会生效。请运行 sudo pdg update，或在 Bot 中刷新规则集。"
                 % mode)
     if undrivable:
         return ("warn", "规则集生效状态",
-                "%d 个规则集读不出域名(文件损坏 / 类型认不出 / 缺 mihomo 二进制): %s。"
-                "gfw 模式下它们的规则不会命中; 重新添加或刷新一次这些规则集试试, "
-                "实在不行把域名手写进 %s。"
+                "%d 个规则集无法读取域名（文件损坏、类型无法识别或缺少 mihomo）: %s。gfw "
+                "模式下这些规则不会生效，请重新添加或刷新这些规则集，也可以将域名手动写入 %s。"
                 % (len(undrivable), "、".join(str(x) for x in undrivable[:3]), f))
     return ("ok", "规则集生效状态", "%d 个规则集的域名已同步(gfw 模式下也能命中)" % drivable)
 
@@ -1522,20 +1487,17 @@ def check_geosite_db():
     missing = [f for f in _GEOSITE_FILES if not os.path.exists(os.path.join(d, f))]
     if missing:
         return ("fail", "geosite 规则库",
-                "缺文件: %s —— mosdns 启动时读不到会直接退出(下次重启就起不来)。"
-                "在 bot「更新规则库」跑一次即可补齐。" % "、".join(missing))
+                "缺少文件 %s，mosdns 下次重启时将无法启动。请在「🛠 运维」中点击「📦 更新规则库」。" % "、".join(missing))
     empty = [f for f in _GEOSITE_FILES if os.path.getsize(os.path.join(d, f)) == 0]
     if len(empty) == len(_GEOSITE_FILES):
         return ("warn", "geosite 规则库",
-                "全是空的 —— 多半是装机时下载失败。网关能用, 但国内域名不会被识别为直连, "
-                "等于全都当境外处理。在 bot「更新规则库」跑一次就好。")
+                "规则库为空，可能是安装时下载失败，国内网站也会走代理。请在「🛠 运维」中点击「📦 更新规则库」。")
     if empty:
         return ("warn", "geosite 规则库",
-                "这几个是空的: %s。对应类别的分流暂时没有依据, "
-                "在 bot「更新规则库」跑一次重新拉取。" % "、".join(empty))
+                "以下规则库为空: %s，对应分类的分流不会生效。请在「🛠 运维」中点击「📦 更新规则库」。" % "、".join(empty))
     n = sum(1 for f in _GEOSITE_FILES
             for _ in open(os.path.join(d, f), encoding="utf-8", errors="replace"))
-    return ("ok", "geosite 规则库", "%d 条规则, 4 个类别齐全" % n)
+    return ("ok", "geosite 规则库", "共 %d 条规则，4 个分类完整" % n)
 
 
 NFT_EXTRA_DIR = "/etc/privdns-gateway/nft-input.d"
@@ -1555,15 +1517,13 @@ def check_nft_extra():
         return None                       # 读不到防火墙配置, 别在这里瞎报(另有检查管它)
     if confs and not has_inc:
         return ("fail", "自定义放行",
-                "%s 里有 %d 个 .conf, 但 /etc/nftables.conf 没有 include 它们 —— "
-                "这些规则一条都没进内核, 而且哪儿都不报错。跑 sudo pdg update 补上 include 点。"
+                "%s 中的 %d 个规则文件未生效，因为 /etc/nftables.conf 没有引用它们。请运行 sudo pdg update 修复。"
                 % (NFT_EXTRA_DIR, len(confs)))
     if not has_inc:
         return ("warn", "自定义放行",
-                "防火墙里没有自定义放行的 include 点(老装尚未迁移)。需要额外放行端口时, "
-                "跑一次 sudo pdg update 补上, 之后把规则写进 %s/*.conf。" % NFT_EXTRA_DIR)
+                "尚不支持自定义放行规则。如需放行其他端口，请先运行 sudo pdg update，再将规则写入 %s/*.conf。" % NFT_EXTRA_DIR)
     if not confs:
-        return ("ok", "自定义放行", "自定义防火墙规则入口已启用(%s/*.conf, 目前为空)" % NFT_EXTRA_DIR)
+        return ("ok", "自定义放行", "没有自定义放行规则（可写入 %s/*.conf）" % NFT_EXTRA_DIR)
     return ("ok", "自定义放行",
             "自定义防火墙规则入口已启用, 已加载 %d 个自定义规则文件: %s"
             % (len(confs), "、".join(os.path.basename(c) for c in confs[:3])))
@@ -1596,17 +1556,17 @@ def check_cert():
     if not os.path.exists(p):
         return ("fail", "证书", f"{p} 不存在")
     rc, _, _ = _run(["openssl", "x509", "-checkend", str(14 * 86400), "-noout", "-in", p])
-    return ("warn", "证书", "14 天内过期, 查 certbot.timer") if rc != 0 else ("ok", "证书", "存在且 >14 天")
+    return ("warn", "证书", "将在 14 天内到期，请检查 certbot.timer。") if rc != 0 else ("ok", "证书", "有效期还有 14 天以上")
 
 def check_dns():
     _, out, _ = _run(["dig", "+short", "+time=3", "+tries=1", "@127.0.0.1", "example.com", "A"])
     return ("ok", "本机DNS", "mosdns 应答正常") if out.strip() \
-        else ("fail", "本机DNS", "127.0.0.1:53 不应答(mosdns?)")
+        else ("fail", "本机DNS", "本机 DNS 没有响应，请检查 mosdns。")
 
 def check_core_config():
     rc, out, err = _run(["mihomo", "-t", "-d", "/etc/mihomo", "-f", MIHOMO_CFG], t=20)
-    return ("ok", "mihomo 配置", "check 通过") if rc == 0 \
-        else ("fail", "mihomo 配置", "check 失败: " + (out + err)[-200:])
+    return ("ok", "mihomo 配置", "检查通过") if rc == 0 \
+        else ("fail", "mihomo 配置", "检查未通过: " + (out + err)[-200:])
 
 # ── 深度(慢速)端到端检查: `pdg doctor --deep` 用, 仍只读 ──
 def check_deep_dot_handshake():
@@ -1619,11 +1579,11 @@ def check_deep_dot_handshake():
     except Exception as e:  # noqa: BLE001
         return ("fail", "DoT 握手(853)", f"连接失败: {e}")
     if "BEGIN CERTIFICATE" not in out and "Verify return code" not in out:
-        return ("fail", "DoT 握手(853)", "TLS 握手未完成(mosdns DoT 没起?)")
+        return ("fail", "DoT 握手(853)", "TLS 握手未完成，mosdns 的 DoT 可能未启动。")
     m = re.search(r"subject=.*?CN\s*=\s*([A-Za-z0-9.*-]+)", out)
     cn = m.group(1) if m else "?"
     if d and cn not in ("?", d):
-        return ("warn", "DoT 握手(853)", f"握手 OK 但证书 CN={cn} 与 DoT 域名 {d} 不符")
+        return ("warn", "DoT 握手(853)", f"握手成功，但证书 CN={cn} 与 DoT 域名 {d} 不一致")
     return ("ok", "DoT 握手(853)", f"TLS 握手成功, CN={cn}")
 
 def check_deep_probe81():
@@ -1636,7 +1596,7 @@ def check_deep_probe81():
                        "--max-time", "5", "http://127.0.0.1:81/"])
     code = out.strip()
     return ("ok", ":81 探测端点", "返回 200 ✓") if code == "200" \
-        else ("fail", ":81 探测端点", f"返回 {code or '无响应'}(需要 200)")
+        else ("fail", ":81 探测端点", f"返回 {code or '无响应'}，应为 200。")
 
 def check_deep_dot_witness():
     """DoT 证据端(pdg-dotwitness)。**独立于关键 DNS 服务集**。
@@ -1653,12 +1613,12 @@ def check_deep_dot_witness():
     """
     unit = "/etc/systemd/system/pdg-dotwitness.service"
     if not os.path.exists(unit):
-        return ("warn", "DoT 证据端", "未安装 —— 手机 DoT 证据这项会一直报不可判断")
+        return ("warn", "DoT 证据端", "未安装，手机链路测试无法检查 DoT。")
     st = _run(["systemctl", "is-active", "pdg-dotwitness"])[1].strip()
     if st == "failed" or _run(["systemctl", "is-failed", "pdg-dotwitness"])[1].strip() == "failed":
-        return ("warn", "DoT 证据端", "服务 failed(不影响普通 DNS, 但证据采不到)")
+        return ("warn", "DoT 证据端", "服务启动失败，手机链路测试无法检查 DoT，不影响上网。")
     if st != "active":
-        return ("warn", "DoT 证据端", f"服务 {st or '未运行'}(不影响普通 DNS, 但证据采不到)")
+        return ("warn", "DoT 证据端", f"服务状态为 {st or '未运行'}，手机链路测试无法检查 DoT，不影响上网。")
     env = "/etc/privdns-gateway/dotwitness.env"
     try:
         suffix = ""
@@ -1668,14 +1628,14 @@ def check_deep_dot_witness():
         if not suffix or suffix.startswith(".") or suffix.endswith(".") or ".." in suffix:
             return ("warn", "DoT 证据端", "环境文件里的探测命名空间不合法")
     except OSError:
-        return ("warn", "DoT 证据端", "环境文件缺失或读不到")
+        return ("warn", "DoT 证据端", "环境文件缺失或无法读取")
     # 只认回环。绑到别的地址等于把证据端暴露给内网, 那是硬错不是提示。
     _, out, _ = _run(["ss", "-lun"])
     lines = [l for l in out.splitlines() if ":5399" in l]
     if not lines:
-        return ("warn", "DoT 证据端", "服务在跑但没有在 5399 监听(四件套未闭合)")
+        return ("warn", "DoT 证据端", "服务已运行，但未监听 5399 端口。")
     if not all("127.0.0.1:5399" in l for l in lines):
-        return ("warn", "DoT 证据端", "5399 绑定了非回环地址 —— 证据端不该对内网可见")
+        return ("warn", "DoT 证据端", "5399 端口未限制为仅本机访问，内网也能访问到。")
     return ("ok", "DoT 证据端", "已部署, 仅监听 127.0.0.1:5399 ✓")
 
 
@@ -1687,7 +1647,7 @@ def check_deep_dns_cn():
     if not ips:
         return ("fail", "DNS 解析(国内)", "www.qq.com 无 A 记录(mosdns/上游异常?)")
     if sip and sip in ips:
-        return ("warn", "DNS 解析(国内)", f"www.qq.com → 本机 {sip}?? 国内域名不该被劫持")
+        return ("warn", "DNS 解析(国内)", "国内域名 www.qq.com 被转到了网关，应由手机直连。")
     return ("ok", "DNS 解析(国内)", f"www.qq.com → {ips[0]}(直连)")
 
 def check_deep_clash():
@@ -1704,13 +1664,12 @@ def check_deep_clash():
             n = len(json.load(r).get("proxies", {}))
         return ("ok", "内核状态接口", f"127.0.0.1:9090 可读, {n} 个出站/组")
     except Exception as e:  # noqa: BLE001
-        return ("warn", "内核状态接口", f"读不到 127.0.0.1:9090 ({e})")
+        return ("warn", "内核状态接口", f"无法读取 127.0.0.1:9090（{e}）")
 
 def check_deep_hijack_note():
-    c = _internal_cidr() or "内网卡段"
+    c = _internal_cidr() or "网段"
     return ("info", "代理劫持验证",
-            f"A 劫持 / AAAA 抑制只对来源 {c} 生效; 本机 dig(源 127.0.0.1)走直连上游, "
-            "无法复现劫持。端到端请用手机走内网卡实测。")
+            f"只对内网卡 {c} 生效，无法在服务器上测试，请用手机通过内网卡测试。")
 
 # ── 代理链路: 真的从正在跑的内核里走一趟 ──────────────────────────────────────
 # 手机走代理的连接, 目标都是网关自己(域名被劫持到网关), 去哪儿要靠内核从 TLS 首包里嗅探。嗅不出来就撞上
@@ -1726,7 +1685,7 @@ def check_deep_hijack_note():
 PX_HOSTS = ("www.gstatic.com", "www.cloudflare.com")
 PX_WAIT, PX_ROUNDS, PX_GAP = 8, 3, 5
 # 告警多半是在手机上看到的, 先给 Bot 里能点的那个
-PX_RESTART = "先在 Bot「🛠 运维」里点「🔄 重启服务」(或 sudo pdg restart)"
+PX_RESTART = "请在「🛠 运维」中点击「🔄 重启服务」，或运行 sudo pdg restart"
 
 
 def _px_hello(host):
@@ -1823,22 +1782,22 @@ def check_proxy_path():
         ent = next(x for x in cfg.get("listeners") or [] if x.get("type") == "mixed")
         entry = (ent["listen"] if ent.get("listen") not in (None, "", "*", "::", "0.0.0.0") else "127.0.0.1", int(ent["port"]))
     except (OSError, ValueError, KeyError, TypeError, AttributeError, StopIteration):
-        return ("info", NAME, "没测: 内核配置里找不到本机入口或网关地址(自己改过配置的机器会这样)")
+        return ("info", NAME, "未测试: 内核配置中没有本机入口或网关地址，可能手动修改过配置。")
     r = _px_probe(entry, gw)
     if r != "ok" and not _port_listening(entry[1]):     # 入口自己没开, 出口通不通无从知道, 别赖节点
-        return ("fail", NAME, "内核没在听本机入口 %d(Telegram 代理用的就是它), 测不了代理通不通。%s" % (entry[1], PX_RESTART))
+        return ("fail", NAME, "内核未监听端口 %d（Telegram 代理端口），无法测试代理。%s。" % (entry[1], PX_RESTART))
     if r == "kernel":
-        return ("fail", NAME, "内核不认手机走代理的那种连接了(直接报域名的能通) —— 手机上要走代理的 App 多半都打不开。"
-                "%s, 还不行就 sudo pdg doctor --deep 再测一次" % PX_RESTART)
+        return ("fail", NAME, "内核无法处理手机的代理连接，需要代理的 App 可能无法打开。%s；如仍未恢复，"
+                              "请运行 sudo pdg doctor --deep。" % PX_RESTART)
     if r == "exit":
         pin = next((x.split(",")[2] for x in rules if x.startswith("IN-NAME,%s," % ent.get("name"))), "")
         last = rules[-1].split(",")[-1] if rules else ""
-        which = "Telegram 专用的那个出口" if pin and pin != last else "默认出口"
-        return ("fail", "代理出口", "从网关经%s连不到外面(试了两个网站, 隔几秒重试过)。在 Bot 里点「🚦 测出口」看看, 或换一个出口" % which)
+        which = "Telegram 专用出口" if pin and pin != last else "默认出口"
+        return ("fail", "代理出口", "%s无法连接外网（已测试两个网站并重试）。请点击「🚦 测出口」检查，或更换出口。" % which)
     port = _mihomo_redir_port()
     if not _port_listening(port):
-        return ("fail", NAME, "内核没在听 %d 口 —— 手机走代理的连接没有人接。%s" % (port, PX_RESTART))
-    return ("ok", NAME, "手机走代理的那种连接能通(经内核本机入口实测)")
+        return ("fail", NAME, "内核未监听端口 %d，手机无法使用代理。%s。" % (port, PX_RESTART))
+    return ("ok", NAME, "手机代理连接正常（已实际测试）。")
 
 
 # ── DNS 上游可观测性: 逐上游探测可达性/延迟 + 近 1h mosdns 上游错误计数 ──
@@ -1946,7 +1905,7 @@ def _mosdns_errors(log):
 def _uperr_where(who, when, now):
     """写明是哪个上游出错、在多久以前。时刻说成「几分钟前」: 机器是 UTC, 摆绝对时间容易看错。"""
     top = sorted(who.items(), key=lambda kv: (-kv[1], str(kv[0])))
-    s = "、".join("%s %s %d 次" % (g, a or "(没认出是哪个)", n) for (g, a), n in top[:4])
+    s = "、".join("%s %s %d 次" % (g, a or "（未识别）", n) for (g, a), n in top[:4])
     if len(top) > 4:
         s += "、另外 %d 个共 %d 次" % (len(top) - 4, sum(n for _, n in top[4:]))
     if when:
@@ -1959,7 +1918,7 @@ def check_deep_upstreams():
     for name, tag in (("国际remote", "remote_upstream"), ("国内local", "local_upstream")):
         ups = _upstreams_of(tag)
         if not ups:
-            parts.append(f"{name} 读不到配置"); level = max(level, "warn", key=rank.get); continue
+            parts.append(f"{name} 无法读取配置"); level = max(level, "warn", key=rank.get); continue
         oks = []; bad = []
         for a in ups:
             _, ms, msg = _probe_upstream(a)
@@ -1976,14 +1935,14 @@ def check_deep_upstreams():
     rc, log, _ = _run(["journalctl", "-u", "mosdns", "--since", "-1h", "--no-pager", "-o", "cat"], t=8)
     groups, noans, who, when = _mosdns_errors(log)
     if rc != 0:                                             # 没读到 ≠ 没出错
-        parts.append("近1h的 mosdns 日志没读到, 不知道上游出没出错"); level = max(level, "warn", key=rank.get)
+        parts.append("无法读取近 1 小时的 mosdns 日志，无法确认上游是否出错"); level = max(level, "warn", key=rank.get)
     if groups:
-        parts.append("近1h上游错误 %d 次(%s)%s" % (
+        parts.append("近 1 小时上游错误 %d 次（%s）%s" % (
             sum(groups.values()), "、".join("%s %d" % kv for kv in sorted(groups.items())),
-            "" if noans else ", 没看到查询因此解析失败"))
+            "" if noans else "，未导致解析失败"))
         parts.append("出错的是 " + _uperr_where(who, when, time.time()))
     if noans:
-        parts.append(f"近1h有 {noans} 次查询没解析出来")
+        parts.append(f"近 1 小时有 {noans} 次查询解析失败")
     if noans >= _NOANS_WARN or max(groups.values(), default=0) >= _UPERR_WARN:
         level = max(level, "warn", key=rank.get)
     return (level, "DNS 上游探测", " ; ".join(parts))
@@ -2009,7 +1968,7 @@ def _clash_ctrl():
     try:
         txt = open(MIHOMO_CFG, encoding="utf-8", errors="replace").read()
     except OSError as e:
-        return None, "读不到 mihomo 配置(%s)" % (e.strerror or e.errno)
+        return None, "mihomo 配置打不开: %s" % (e.strerror or e.errno)
     # JSON(键在行中)与 YAML(键在行首)两种形态都要认: 前缀允许行首、`{`、`,` 或空白。
     m = re.search(r'(?:^|[{,\s])"?external-controller"?\s*:\s*"?([^"\s,}]+)"?', txt, re.M)
     if not m:
@@ -2027,18 +1986,16 @@ def _clash_ctrl():
     if not port.isdigit() or not (0 < int(port) < 65536):
         return None, "external-controller 的端口不合法(%s)" % (port or "缺失")
     if host == "":
-        return None, ("external-controller 是通配监听(:%s) —— 通配不等于回环, "
-                      "本项不据此假定连到的是本机实例" % port)
+        return None, ("external-controller 监听所有地址（:%s），不是本机地址，未连接" % port)
     # **严格解析成数字 IP 再看 is_loopback**, 不用正则比形状: ^127\.\d+\.\d+\.\d+$ 这种会
     # 放行 127.999.1.1 这类非法地址。主机名(含 localhost)一律无结论且**不做解析** —— 名字
     # 解析出的地址由系统决定(hosts/nsswitch/DNS 都能改), 门检查的对象就会和实际连接的对象脱节。
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
-        return None, ("external-controller 是主机名或非法数字地址 —— 本项只接受"
-                      "**数字回环地址**(127.0.0.0/8 或 ::1), 不对名字做解析")
+        return None, ("external-controller 不是数字形式的本机地址（127.0.0.0/8 或 ::1），未连接")
     if not ip.is_loopback:
-        return None, "external-controller 不在回环 —— 本项不主动连非回环管理端口"
+        return None, "external-controller 不是本机地址，未连接"
     return "http://%s:%s" % ((("[%s]" % host) if ip.version == 6 else host), port), ""
 
 
@@ -2096,13 +2053,12 @@ def _clash_rule_providers(timeout=4):
         if 300 <= e.code < 400:
             # 配置指向的那一端把我们支到别处去了。不跟 —— 跟了就等于把凭据送给另一个接收端,
             # 而它的响应也证明不了**本机这个 mihomo** 的 provider 状态。
-            return None, ("管理面返回重定向(HTTP %d) —— 不跟随, 也不把另一个接收端的响应"
-                          "当作运行期证据" % e.code)
-        return None, "管理面返回 HTTP %d" % e.code
+            return None, ("内核接口返回重定向（HTTP %d），未跟随" % e.code)
+        return None, "内核接口返回 HTTP %d" % e.code
     except Exception as e:  # noqa: BLE001  连不上/超时/应答不是 JSON, 一律无结论
-        return None, "读不到管理面(%s)" % type(e).__name__
+        return None, "连接失败: %s" % type(e).__name__
     if not isinstance(data, dict) or not isinstance(data.get("providers"), dict):
-        return None, "管理面应答里没有 providers 对象"
+        return None, "内核接口的响应中没有规则集信息"
     return data["providers"], None
 
 
@@ -2144,18 +2100,18 @@ def check_rulesets():
     except FileNotFoundError:
         return None                      # 没加过规则集 —— 不是问题, 不该出现在报告里
     except OSError as e:                 # 在那儿但读不了: 无结论, 不当成"没配置"
-        return ("warn", name, "读不到 %s(%s) —— 本项无结论, 不能据此说没配过规则集"
+        return ("warn", name, "无法读取 %s（%s），无法判断是否添加过规则集。"
                               % (RS_META, e.strerror or e.errno))
     try:
         meta = json.loads(raw)
     except Exception:  # noqa: BLE001
         # 文件在、内容坏 —— 这是**确定性故障**, 不是"没配过": bot 管不了规则集, 渲染器也读不到。
         # 静默返回 None 会把它显示成"这台机器没配规则集", 那是把无结论说成没问题。
-        return ("fail", name, "%s 解析不了(不是合法 JSON)—— 规则集元数据损坏, "
-                              "bot 的分流管理与渲染都会读到同一份文件。请在 bot「📑 分流管理」"
-                              "里重建规则集, 或从快照恢复该文件。" % RS_META)
+        return ("fail", name, "%s 已损坏（不是有效的 JSON），无法读取规则集。请在「📑 "
+                              "分流管理」中重新添加规则集，或从快照恢复该文件。" % RS_META)
     if not isinstance(meta, dict):
-        return ("fail", name, "%s 的顶层不是对象 —— 规则集元数据形态不对, 处理同上。" % RS_META)
+        return ("fail", name, "%s 已损坏（格式不正确），无法读取规则集。请在「📑 分流管理」中重新添加规则集，"
+                              "或从快照恢复该文件。" % RS_META)
     if not meta:
         return None
     stale = []
@@ -2167,16 +2123,13 @@ def check_rulesets():
            or str(info.get("path", "")).endswith(".srs"):
             stale.append(str(info.get("label") or rs_name))
     if stale:
-        return ("fail", name, "这些是 sing-box 二进制 .srs, mihomo 读不了 → 分流不会生效, "
-                              "且会挡住 `pdg update`: " + "、".join(stale[:6])
-                              + "。请在 bot「📑 分流管理」里删掉它们, 换成 .list/.txt/.yaml/.mrs。")
+        return ("fail", name, "以下规则集为 .srs 格式，不受支持，分流不会生效，也无法更新 PrivDNS Gateway: " + "、".join(stale[:6])
+                              + "。请在「📑 分流管理」中删除，并改用 .list、.txt、.yaml 或 .mrs 格式。")
     # 静态形态没问题之后, 去管理面取**运行期证据**。取不到就仍然说"无结论" —— 试过了不等于
     # 可以退回 ok; 取到了才可能给 ok, 而且必须逐个规则集对得上。
     provs, why = _clash_rule_providers()
     if provs is None:
-        return ("warn", name, "%d 个: 静态元数据里未发现已知不兼容格式。"
-                              "**运行期 provider 状态本次不可得**(%s), 因此仍不能证明这些规则"
-                              "已被 mihomo 加载、下载成功或解析出条目 —— 只说明形态上没问题。"
+        return ("warn", name, "共 %d 个，格式正常。无法读取内核状态（%s），未能确认是否已加载。"
                               % (len(meta), why))
     missing, empty, incomplete, total, oldest = [], [], [], 0, None
     for rs_name, info in meta.items():
@@ -2196,21 +2149,18 @@ def check_rulesets():
     # 顺序要紧: **确定性失败优先**。以前先判 incomplete, 于是"A 已确认缺失 + B 缺 ruleCount"
     # 整体只报 warn —— 一个已经证实是死规则的 provider, 被另一个 provider 的"无结论"盖掉了。
     # 无结论不该降低已成立结论的等级; 它只作为附注跟在后面。
-    note = ("; 另有 %s 的 ruleCount 读不出, 那几项本次无结论" % "、".join(incomplete[:6])) if incomplete else ""
+    note = ("；另外无法读取 %s 的规则数量，无法判断" % "、".join(incomplete[:6])) if incomplete else ""
     if missing:
-        return ("fail", name, "这些规则集在配置里声明了, 但 mihomo 运行期**没有对应的 provider** "
-                              "—— 规则被静默丢弃, 分流对它们是死的: " + "、".join(missing[:6])
-                              + "。请在 bot「📑 分流管理」里重建, 或检查 provider 地址是否可达。" + note)
+        return ("fail", name, "以下规则集未被内核加载，不会生效: " + "、".join(missing[:6])
+                              + "。请在「📑 分流管理」中重新添加，或检查规则集的下载地址是否可用。" + note)
     if empty:
-        return ("fail", name, "这些规则集在运行期**解析出 0 条规则**(下载失败或内容为空), "
-                              "分流对它们同样是死的: " + "、".join(empty[:6])
-                              + "。请检查 provider 地址与内容, 或在 bot 里重建。" + note)
+        return ("fail", name, "以下规则集没有任何规则（下载失败或内容为空），不会生效: " + "、".join(empty[:6])
+                              + "。请检查规则集的下载地址和内容，或重新添加。" + note)
     if incomplete:
         # 没有确定性失败, 但字段缺了 —— 读不出条数, 与读不到管理面同级: 无结论。
-        return ("warn", name, "%d 个: 管理面应答里这些规则集没有可解析的 ruleCount, "
-                              "运行期条数无结论: %s" % (len(meta), "、".join(incomplete[:6])))
-    return ("ok", name, "%d 个, 运行期均已加载, 共 %d 条规则%s。"
-                        % (len(meta), total, ("; 最旧一次更新 " + oldest[:19]) if oldest else ""))
+        return ("warn", name, "共 %d 个，无法读取以下规则集的规则数量，无法判断是否已加载: %s" % (len(meta), "、".join(incomplete[:6])))
+    return ("ok", name, "共 %d 个，均已加载，合计 %d 条规则%s。"
+                        % (len(meta), total, ("；最早更新于 " + oldest[:19]) if oldest else ""))
 
 
 # ── 分流优先级: 自动生成的规则不许静默压过用户点名的域名规则 ──────────────────
@@ -2324,7 +2274,7 @@ def rule_precedence_scan(cfg=None):
         try:
             cfg = json.load(open(MIHOMO_CFG, encoding="utf-8"))
         except Exception:  # noqa: BLE001
-            res["error"] = "读不到 mihomo 规则表(不是本项目渲染出来的形态?)"
+            res["error"] = "无法读取 mihomo 的规则，配置可能被手动修改过"
             return res
     rules = cfg.get("rules") if isinstance(cfg, dict) else None
     if not isinstance(rules, list):
@@ -2374,23 +2324,23 @@ def check_rule_precedence():
     是自动加的, 用户没写过, 至少得看得见。"""
     scan = rule_precedence_scan()
     if scan["error"]:
-        return ("warn", "分流优先级", scan["error"] + " —— 无法核对用户指定的域名规则是否被系统自动规则抢先匹配")
+        return ("warn", "分流优先级", scan["error"] + "，无法检查自定义域名规则是否生效")
     wda = scan.get("wda") or {}
     notes = []
     if wda.get("count"):
-        where = "直连(本机直出)" if wda["target"] == "DIRECT" else "出口 " + str(wda["target"])
-        notes.append("WDA 解锁自动把 %d 个域名判给%s" % (wda["count"], where))
+        where = "直连（本机直出）" if wda["target"] == "DIRECT" else "出口 " + str(wda["target"])
+        notes.append("WDA 解锁: %d 个域名使用%s" % (wda["count"], where))
         if wda.get("taken"):
-            notes.append("其中 %d 个按你自己的规则走: %s"
+            notes.append("其中 %d 个已有单独规则: %s"
                          % (len(wda["taken"]),
                             "、".join("%s→%s" % (d, t) for d, t in wda["taken"][:4])
                             + ("…" if len(wda["taken"]) > 4 else "")))
         if wda.get("direct_list"):
-            notes.append("另有 %d 个在直连表里(DNS 直接返真实地址, 流量不进网关, WDA 对它们不生效): %s"
+            notes.append("另有 %d 个已设为直连，不经过网关，WDA 不生效: %s"
                          % (len(wda["direct_list"]), "、".join(wda["direct_list"][:4])
                             + ("…" if len(wda["direct_list"]) > 4 else "")))
     if scan["auto"]:
-        items = "; ".join("%s 本该走 %s, 实际被「%s」判给 %s" % (d, want, batch, got)
+        items = "；".join("%s 应使用 %s，实际被「%s」指定为 %s" % (d, want, batch, got)
                           for d, want, got, batch in scan["auto"][:5])
         more = "…等 %d 条" % len(scan["auto"]) if len(scan["auto"]) > 5 else ""
         # 两批自动规则的处置**不一样**, 不能给一句通用建议:
@@ -2400,29 +2350,23 @@ def check_rule_precedence():
         #     建议必须换成"跑退役迁移把它清掉", 而不是照旧叫人去关一个不存在的按钮。
         how = []
         if any(b == "WDA 解锁" for *_x, b in scan["auto"]):
-            how.append("WDA 这批: 在 bot 里改一次这几个域名的规则, 或关一次再开 🔓 WDA "
-                       "—— 新版把系统自动规则排在用户指定的域名规则之后")
+            how.append("请在「🌐 DNS 上游」中再次点击「🔓 解锁走 WDA」")
         if any(b == "MITM 接管(已退役)" for *_x, b in scan["auto"]):
-            how.append("MITM 接管这批是 WLOC 退役前留在内核配置里的残留(它排在最前, 会压过用户指定的"
-                       "域名规则)。WLOC 已退役, 没有开关可关 —— 运行 <code>sudo pdg migrate</code> "
-                       "把它清掉并重渲内核配置(这条入口会先建快照并保存服务前像; "
-                       "<code>pdg __migrate</code> 是内部入口, 不带前像句柄, 会被能力门拒绝)")
+            how.append("「MITM 接管」是已停用的 WLOC 留下的规则，请运行 sudo pdg migrate 清除")
         return ("warn", "分流优先级",
-                "有 %d 条用户指定的域名规则被系统自动规则抢先匹配, 当前无法生效 —— 自动生成的规则排在它前面: %s%s。"
-                "内核自上而下第一条命中即止, 所以配置里两条都在也没用。→ %s。"
-                % (len(scan["auto"]), items, more, "; ".join(how))
-                + ("　[" + "; ".join(notes) + "]" if notes else ""))
+                "%d 条自定义域名规则未生效，已被系统自动规则优先匹配: %s%s。%s。"
+                % (len(scan["auto"]), items, more, "；".join(how))
+                + ("　[" + "；".join(notes) + "]" if notes else ""))
     if scan["user"]:
-        items = "; ".join("%s 本该走 %s, 实际走 %s" % (d, want, got)
+        items = "；".join("%s 应使用 %s，实际使用 %s" % (d, want, got)
                           for d, want, got in scan["user"][:5])
         return ("warn", "分流优先级",
-                "有 %d 条域名规则被你自己**更靠前**的另一条规则抢先匹配, 当前无法生效(不是自动规则): %s。"
-                "删掉其中一条即可。" % (len(scan["user"]), items)
-                + ("　[" + "; ".join(notes) + "]" if notes else ""))
+                "%d 条域名规则未生效，已被其他自定义规则优先匹配: %s。请删除其中一条。" % (len(scan["user"]), items)
+                + ("　[" + "；".join(notes) + "]" if notes else ""))
     if notes:
         return ("ok", "分流优先级",
-                "; ".join(notes) + "; 用户指定的域名规则均优先于系统自动规则")
-    return ("ok", "分流优先级", "用户指定的域名规则均优先于系统自动规则")
+                "；".join(notes) + "；没有自定义域名规则被其他规则优先匹配")
+    return ("ok", "分流优先级", "没有自定义域名规则被其他规则优先匹配")
 
 
 def check_wda_dns():
@@ -2444,8 +2388,7 @@ def check_wda_dns():
     if have == want:
         return ("ok", "WDA 解锁 DNS", "%d 个解锁域名只问本机 DNS" % len(want["nameserver-policy"]))
     return ("warn", "WDA 解锁 DNS",
-            "WDA 开着, 但代理内核还在用旧的配置, 解锁多半没起作用。→ 在 Bot 的「🌐 DNS 上游」里再点一次"
-            "「🔓 解锁走 WDA」(不用先关), 配置就会重写")
+            "WDA 已开启，但内核仍在使用旧配置，解锁可能未生效。请在「🌐 DNS 上游」中再次点击「🔓 解锁走 WDA」。")
 
 
 def check_nft_input_chains():
@@ -2456,9 +2399,8 @@ def check_nft_input_chains():
     nftscan.py, 不另写一份。"""
     found, readable = nftscan.scan()
     if found:
-        msg = ("; ".join(found) + " —— PDG 的 input chain 是 policy drop, 同一 hook 上每条 "
-               "base chain 都会执行, 上述表里的放行会被架空(端口看着开着实际不通)。"
-               "请把需要的放行并入 table inet pdg 的 input chain, 或把那些链改挂到非 input hook。")
+        msg = ("；".join(found) + "。这些规则与本项目的防火墙同时生效，其中放行的端口实际不通。"
+                                  "请将放行规则写入 /etc/privdns-gateway/nft-input.d/。")
         # 判据说"有冲突"是对的, 但只说这一句, 排查得从头做起。本轮在生产机上定位一条 80
         # 放行花了七八步, 卡点是 `nft list` **显示不出 iptables 的 comment 匹配** —— 那条
         # 规则在 nft 眼里只是 `tcp dport 80 counter accept`, 换 `iptables -S` 一看归属就
@@ -2474,12 +2416,12 @@ def check_nft_input_chains():
     if not readable:
         # 只说"读不到"等于把问题丢回给用户。分清是权限还是 nftables 本身 —— 前者重跑一次就好,
         # 后者加多少 sudo 都没用。
-        how = ("请用 <code>sudo pdg doctor</code> 重跑以完整检查"
+        how = ("请运行 sudo pdg doctor 进行完整检查"
                if os.geteuid() != 0 else
                "本机 nftables 不可用或未加载(nft list ruleset 失败), 请先确认 nftables 正常")
         return ("warn", "防火墙链冲突",
-                "读不到运行中的 nftables ruleset, 仅据 " + NFT_CONF + " 判断: 未见冲突。" + how)
-    return ("ok", "防火墙链冲突", "只有 table inet pdg 挂在 hook input 上")
+                "无法读取当前的防火墙规则，仅检查了 " + NFT_CONF + "，未发现冲突。" + how)
+    return ("ok", "防火墙链冲突", "没有冲突")
 
 
 # 救援启用意图的键名。与 lib/rescue.sh 的 RESCUE_INTENT_KEY 同名 —— 那边是唯一事实源,
@@ -2535,7 +2477,7 @@ def check_rescue_firewall():
     except OSError:
         if intent == "1":
             return ("warn", "救援平面放行",
-                    "读不到 %s, 无法确认救援放行是否就位" % NFT_CONF)
+                    "无法读取 %s，无法确认救援页面的端口是否已放行。" % NFT_CONF)
         return None
     # 带 pdg-rescue 标记的放行有几条 —— 停用/未部署时用它发现残留, 不看端口对不对
     leftover = rescue_nft.count_rules(txt)
@@ -2545,32 +2487,29 @@ def check_rescue_firewall():
         # 但**有残留规则**是另一回事: 没有任何启用记录, 端口却开着, 必须如实说。
         if leftover:
             return ("fail", "救援平面放行",
-                    "没有启用记录(profile.env 里没有 %s), 防火墙里却有 %d 条救援放行 —— "
-                    "端口开着而没人管它。跑 <code>sudo pdg rescue status</code> 查清来历。"
+                    "没有启用救援页面的记录（profile.env 中没有 %s），但防火墙仍在放行其端口（%d 条规则）。"
+                    "请运行 sudo pdg rescue status 检查。"
                     % (RESCUE_INTENT_KEY, leftover))
         return None
     if intent == "0":
         if leftover:
             return ("fail", "救援平面放行",
-                    "救援平面已停用, 但防火墙里仍有 %d 条救援放行 —— 端口还开着, 属暴露面。"
-                    "跑一次 <code>sudo pdg rescue disable</code> 把它撤干净。" % leftover)
+                    "救援页面已停用，但防火墙仍在放行其端口（%d 条规则）。请运行 sudo pdg rescue disable 关闭。" % leftover)
         return None                      # disable 之后的正常样子: 不显示
     if intent != "1":
         return ("fail", "救援平面放行",
-                "%s 的取值损坏(实得 %r, 只接受 0 或 1)—— 无法判断救援平面该开还是该关, "
-                "拒绝猜。请用 <code>sudo pdg rescue enable</code> 或 "
-                "<code>disable</code> 重新写入。" % (RESCUE_INTENT_KEY, intent))
+                "%s 的值无效（%r，应为 0 或 1），无法确认救援页面是否应启用。请运行 sudo pdg rescue enable "
+                "或 disable 重新设置。" % (RESCUE_INTENT_KEY, intent))
     # ── 以下是 intent == "1" ────────────────────────────────────────────────
     if not bind or not _valid_ipv4(bind):
         return ("fail", "救援平面放行",
-                "救援平面意图为启用, 但监听地址%s —— 开不起来。"
-                "跑 <code>sudo pdg rescue bind &lt;IPv4&gt;</code> 设置。"
-                % ("不合法(%r)" % bind if bind else "没有配置"))
+                "救援页面已启用，但监听地址%s，无法启动。请运行 sudo pdg rescue bind <IPv4> 设置。"
+                % ("无效（%r）" % bind if bind else "未设置"))
     if rescue_nft.has_rescue_rule(txt, port, bind):
-        return ("ok", "救援平面放行", "救援平面已启用, 防火墙放行就位(%s:%d)" % (bind, port))
+        return ("ok", "救援平面放行", "救援页面已启用，防火墙已放行（%s:%d）" % (bind, port))
     return ("fail", "救援平面放行",
-            "救援平面已启用(绑 %s), 但 %s 里没有 tcp dport %d 的放行 —— 救援页面打不开。"
-            "跑 <code>sudo pdg rescue status</code> 复查, 或重开一次 pdg rescue enable。"
+            "救援页面已启用（监听 %s），但 %s 中没有放行 TCP %d，页面无法打开。请运行 sudo pdg rescue status "
+            "检查，或重新运行 sudo pdg rescue enable。"
             % (bind, NFT_CONF, port))
 
 
@@ -2591,7 +2530,7 @@ def check_transactions():
     try:
         pend = pdgtx.pending_recovery()
     except Exception:  # noqa: BLE001
-        return ("warn", "配置事务", "读不到事务目录, 无法确认是否有未完成事务")
+        return ("warn", "配置事务", "无法读取操作记录，无法确认是否有未完成的操作。")
     # 终态事务却仍留着 candidate/before: 事务本身收尾了, 但那些目录里可能有出口密码、UUID、
     # 证书私钥 —— 清理失败不会再被 pending/stale 提起, 必须单独报出来(只报 txid 与材料类型)。
     try:
@@ -2599,24 +2538,22 @@ def check_transactions():
     except Exception:  # noqa: BLE001  老机器的核心还没有这个函数
         left = []
     if left:
-        items = "; ".join("%s(%s: %s)" % (x.get("txid"), x.get("state"),
+        items = "；".join("%s(%s: %s)" % (x.get("txid"), x.get("state"),
                                           "、".join(x.get("materials") or []))
                           for x in left[:3])
-        note = ("有 %d 笔已收尾的事务仍留着敏感材料: %s —— 里面可能有出口密码/证书私钥, "
-                "确认无需排查后请删除对应事务目录下的这些子目录。" % (len(left), items))
+        note = ("%d 次已完成的操作留有临时文件，可能包含出口密码或证书私钥: %s。确认不再需要后，请删除这些目录。" % (len(left), items))
         if not pend:
             return ("warn", "配置事务", note)
     if not pend:
         recent = pdgtx.list_tx(limit=1)
-        note = ("最近一笔: %s %s" % (recent[0].get("op"), recent[0].get("state"))) if recent \
+        note = ("最近一次: %s %s" % (recent[0].get("op"), recent[0].get("state"))) if recent \
             else "暂无记录"
-        return ("ok", "配置事务", "没有未完成的事务(" + note + ")")
+        return ("ok", "配置事务", "没有未完成的操作（" + note + "）")
     worst = "fail" if any(m.get("state") == "ROLLBACK_FAILED" for m in pend) else "warn"
-    items = "; ".join("%s(%s, %s)" % (m.get("txid"), m.get("op"), m.get("state")) for m in pend[:3])
+    items = "；".join("%s(%s, %s)" % (m.get("txid"), m.get("op"), m.get("state")) for m in pend[:3])
     return (worst, "配置事务",
-            "有 %d 笔未完成的配置事务: %s —— 在处理之前, 新的写操作会被拒绝。"
-            "请运行 <code>sudo pdg tx show &lt;id&gt;</code> 查看, 再用 "
-            "<code>sudo pdg tx recover &lt;id&gt;</code> 恢复。" % (len(pend), items))
+            "%d 次配置修改未完成: %s，处理前无法进行其他修改。请运行 sudo pdg tx show <id> 查看，再运行 "
+            "sudo pdg tx recover <id> 恢复。" % (len(pend), items))
 
 
 
@@ -2683,11 +2620,11 @@ def check_lan_routes():
         return None
     rc, out, _ = _run(["tailscale", "status", "--json"], 10)
     if rc != 0 or not out.strip():
-        return ("warn", name, "读不到 tailscale status —— 无法确认接受了哪些子网路由")
+        return ("warn", name, "无法读取 tailscale status，无法确认接受了哪些子网路由")
     try:
         st = json.loads(out)
     except ValueError:
-        return ("warn", name, "tailscale status 输出不是合法 JSON, 判据本次没跑")
+        return ("warn", name, "tailscale status 的输出不是有效的 JSON，未检查")
     # 本机**接受**的路由: 其它节点通告、且本机装进了路由表的那些。
     routes = []
     for peer in (st.get("Peer") or {}).values():
@@ -2699,7 +2636,7 @@ def check_lan_routes():
     try:
         import lanroute
     except Exception:  # noqa: BLE001
-        return ("warn", name, "取不到 lanroute 模块, 重叠判据本次没跑(装机清单里少了它?)")
+        return ("warn", name, "无法读取 lanroute 模块，未检查子网路由是否重叠")
     internal = _profile("PDG_INTERNAL_CIDR")
     locals_ = []
     for fam in ("-4", "-6"):
@@ -2720,13 +2657,12 @@ def check_lan_routes():
             inet = None
     bad = lanroute.judge(routes, inet, locals_)
     if not bad:
-        note = "" if inet else "(注意: 读不到 PDG_INTERNAL_CIDR, 最要紧的那条判据没跑)"
+        note = "" if inet else "（无法读取 PDG_INTERNAL_CIDR，未检查是否与内网卡段重叠）"
         return ("ok" if inet else "warn", name,
                 "接受的 %d 条路由都不与本机网段相交%s" % (len(routes), note))
-    why = "; ".join("%s: %s" % (c, r[0][1]) for c, r in bad[:3])
+    why = "；".join("%s: %s" % (c, r[0][1]) for c, r in bad[:3])
     return ("fail", name,
-            "接受的子网路由里有 %d 条会打乱本机数据面 —— %s。"
-            "这类故障从配置上完全看不出来, 要在家里那侧改小通告范围。" % (len(bad), why))
+            "接受的子网路由中有 %d 条会影响本机网络: %s。请在家中的设备上缩小通告范围。" % (len(bad), why))
 
 
 def check_lan_whitelist():
@@ -2742,14 +2678,14 @@ def check_lan_whitelist():
         return None                   # 从来没配过这个功能
     on, active = _lan_on()
     if not on:
-        return ("ok", name, "内网面板已停用(面板表留着, pdg lan enable 可以随时回来) —— 不适用")
+        return ("ok", name, "内网面板已停用，无需检查（面板表已保留，可运行 sudo pdg lan enable 重新启用）")
     lp = _lanpanel()
     if lp is None:
-        return ("warn", name, "取不到 lanpanel 模块, 白名单判据本次没跑")
+        return ("warn", name, "无法读取 lanpanel 模块，未检查白名单")
     try:
         want = set(lp.targets(cfg))
     except Exception as e:  # noqa: BLE001
-        return ("warn", name, "面板表读不出目标(%s)" % e)
+        return ("warn", name, "无法从面板表中读取目标地址（%s）" % e)
     # **不能用 nftlive.read_kernel()**: 它只取 `inet pdg` 那一张表, 看不见 pdglan ——
     # 用它的话这一项会永远报"表不存在", 而一个永远报红的检查等于没有。这里直接问那张表。
     rc, raw, err = _run(["nft", "-j", "list", "table", "inet", LAN_NFT_TABLE], 15)
@@ -2760,12 +2696,12 @@ def check_lan_whitelist():
         if "no such file" in low or "does not exist" in low:
             seen_table, have, obj = False, set(), None
         else:
-            return ("warn", name, "读不到 inet %s 表(%s)" % (LAN_NFT_TABLE, (err or "").strip()[:120]))
+            return ("warn", name, "无法读取 inet %s 表（%s）" % (LAN_NFT_TABLE, (err or "").strip()[:120]))
     else:
         try:
             obj = json.loads(raw)
         except ValueError:
-            return ("warn", name, "nft -j 输出不是合法 JSON, 白名单判据本次没跑")
+            return ("warn", name, "nft -j 的输出不是有效的 JSON，未检查白名单")
         seen_table = True
         have = set()
     for item in ((obj or {}).get("nftables", []) if obj else []):
@@ -2787,27 +2723,27 @@ def check_lan_whitelist():
             have.add((ip_, port))
     if not seen_table:
         if not want:
-            return ("ok", name, "面板表是空的, 也没有白名单表 —— 一致")
+            return ("ok", name, "没有面板，也没有白名单，两者一致")
         if active:
             # 反代**正在跑**而白名单不在 = 这个进程此刻能连到内网任意地址。门三本来靠
             # ExecStartPre 挡住这种状态, 走到这里说明有人在服务起来之后把表删了。
             return ("fail", name,
-                    "反代正在运行, 但内核里没有 inet %s 表 —— 它此刻**能连到内网任意地址**。"
-                    "立刻 sudo pdg lan render 再 sudo systemctl restart pdg-lan。" % LAN_NFT_TABLE)
+                    "反代正在运行，但内核中没有 inet %s 表，反代可以访问内网的任意地址。请立即运行 "
+                    "sudo pdg lan render，再运行 sudo systemctl restart pdg-lan。" % LAN_NFT_TABLE)
         return ("warn", name,
-                "启用意图开着, 但反代没在跑、白名单也不在 —— 功能实际上是停的。"
-                "要用就 sudo pdg lan enable, 不用就 sudo pdg lan disable 把意图也改掉。")
+                "已设为启用，但反代未运行，也没有白名单，内网面板未生效。如需使用，请运行 "
+                "sudo pdg lan enable；否则请运行 sudo pdg lan disable。")
     extra, miss = have - want, want - have
     if not extra and not miss:
         return ("ok", name, "白名单与面板表逐条一致(%d 个上游)" % len(want))
     parts = []
     if extra:
-        parts.append("白名单多出 %s —— 反代能连到面板表之外的地址"
+        parts.append("白名单多出 %s，反代可以访问面板表之外的地址"
                      % ", ".join("%s:%d" % t for t in sorted(extra)[:3]))
     if miss:
-        parts.append("白名单缺少 %s —— 那些面板会以 502 打不开, 看着像设备坏了"
+        parts.append("白名单缺少 %s，对应的面板无法打开（502）"
                      % ", ".join("%s:%d" % t for t in sorted(miss)[:3]))
-    return ("fail", name, "; ".join(parts) + "。跑 sudo pdg lan render 后重启 pdg-lan。")
+    return ("fail", name, "；".join(parts) + "。请运行 sudo pdg lan render，然后重启 pdg-lan。")
 
 
 LAN_LISTEN = ("127.0.0.1", 443)        # lanpanel.render_caddy 的默认 bind + 443(_lan_render 不传 --bind)
@@ -2895,38 +2831,37 @@ def check_lan_cert():
     crt = os.path.join(LAN_CERT_DIR, "panel.crt")
     if not os.path.exists(crt):
         old = [f for f in os.listdir(LAN_CERT_DIR)] if os.path.isdir(LAN_CERT_DIR) else []
-        hint = ("(检测到旧版一板一张的证书布局: %s —— `sudo pdg lan render` 会自动搬过来)"
+        hint = ("（检测到旧版的证书文件 %s，运行 sudo pdg lan render 会自动迁移）"
                 % ", ".join(sorted(x for x in old if x.endswith(".crt"))[:4])) if old else ""
-        return ("warn", name, "没有 %s, 面板打不开 —— 跑 sudo pdg lan cert <dns插件名> 签发%s"
+        return ("warn", name, "没有证书 %s，面板无法打开。请运行 sudo pdg lan cert <dns插件名> 签发%s"
                 % (crt, hint))
     rc, out, _ = _run(["openssl", "x509", "-in", crt, "-noout", "-ext", "subjectAltName"], 8)
     if rc != 0:
-        return ("warn", name, "证书读不出来(openssl rc=%d), 本项无结论" % rc)
+        return ("warn", name, "无法读取证书（openssl 退出码 %d），无法判断。" % rc)
     sans = {x.strip().replace("DNS:", "") for x in (out or "").replace("\n", ",").split(",")
             if "DNS:" in x}
     absent = [p["host"] for p in panels if p.get("host") and p["host"] not in sans]
     if absent:
         return ("warn", name,
-                "证书的 SAN 里没有这些面板: %s —— 手机上访问它们会是证书错误。"
-                "加过面板就要重签(所有面板共用一张证书): sudo pdg lan cert <dns插件名>"
+                "证书不包含以下面板: %s，手机访问时会提示证书错误。请运行 sudo pdg lan cert <dns插件名> "
+                "重新签发（所有面板共用一张证书）。"
                 % ", ".join(absent[:5]))
     rc, _, _ = _run(["openssl", "x509", "-checkend", "0", "-noout", "-in", crt], 8)
     if rc != 0:
-        return ("warn", name, "证书已过期 —— 面板全部打不开(不影响分流与 DNS)")
+        return ("warn", name, "证书已过期，面板无法打开，不影响分流和 DNS。")
     # 反代在跑时才有"内存里那张"可比。停着的反代下次启动读的就是盘上的。
     if active:
         disk = _pem_first_der(crt)
         host = next((p["host"] for p in panels if p.get("host")), None)
         served = _lan_served_der(host) if host else None
         if disk is None:
-            return ("warn", name, "盘上的证书解析不出来(%s), 判不出反代在用哪张 —— 本项无结论" % crt)
+            return ("warn", name, "无法解析证书文件（%s），无法判断反代使用的是哪张证书。" % crt)
         if served is None:
-            return ("warn", name, "向反代(%s:%d)握手没拿到证书, 判不出它在用哪张 —— 本项无结论"
+            return ("warn", name, "无法从反代（%s:%d）获取证书，无法判断它使用的是哪张证书。"
                     % LAN_LISTEN)
         if served != disk:
             return ("warn", name,
-                    "反代此刻给出的证书与盘上那张不是同一张 —— 新证书落了盘、进程还拿着旧的"
-                    "(盘上那张没问题)。sudo pdg lan renew 会让它用上盘上那张")
+                    "反代仍在使用旧证书，新证书尚未生效。请运行 sudo pdg lan renew。")
     # 本项目签的证书(acme.sh 在)要有续期定时器。别的来源的证书不归这里管, 不看。
     sched = None
     if os.path.exists(os.path.join(ACME_HOME_DIR, "acme.sh")):
@@ -2936,18 +2871,18 @@ def check_lan_cert():
     if rc != 0:
         tail = ""
         if sched is not None:
-            tail = ("; 续期定时器 %s 在跑, 那就是续了没成 —— 看 journalctl -u pdg-lan-cert" % LAN_CERT_TIMER
+            tail = ("；续期定时器 %s 正在运行，但续期未成功，请查看 journalctl -u pdg-lan-cert" % LAN_CERT_TIMER
                     if sched[0] else
-                    "; 续期定时器 %s 没在跑(%s / %s), 不会自动续 —— sudo pdg lan renew 先续一次"
+                    "；续期定时器 %s 未在运行（%s / %s），不会自动续期，请运行 sudo pdg lan renew"
                     % (LAN_CERT_TIMER, sched[1], sched[2]))
-        return ("warn", name, "证书 14 天内到期 —— 续期链可能已经断了, 它断掉时不会有任何报错" + tail)
+        return ("warn", name, "证书将在 14 天内到期，自动续期可能已失效" + tail)
     if sched is not None and not sched[0]:
         return ("warn", name,
-                "没有续期调度: %s 是 %s / %s —— 这张证书到期前不会自动续。"
-                "sudo pdg update(迁移会补上)或 sudo pdg lan cert <dns插件名>"
+                "没有自动续期（%s 的状态是 %s / %s），证书到期前不会自动更新。请运行 sudo pdg update，或 "
+                "sudo pdg lan cert <dns插件名>。"
                 % (LAN_CERT_TIMER, sched[1], sched[2]))
-    return ("ok", name, "一张 SAN 证书覆盖 %d 个面板, 还有 14 天以上%s"
-            % (len(panels), "; 续期定时器在跑" if sched else ""))
+    return ("ok", name, "证书覆盖 %d 个面板，有效期还有 14 天以上%s"
+            % (len(panels), "；续期定时器正在运行" if sched else ""))
 
 
 
@@ -2989,12 +2924,9 @@ def _lan_probe_target(cfg):
 
 
 _ACL_UNVERIFIED = (
-    "%s:%d(面板表之外)%s —— 但这**无法证明** Access controls 已收紧。这个地址是猜出来"
-    "的, 它上面本来就可能没有设备; 那种情况下 tailnet 哪怕还是默认的 allow-all, 观测到"
-    "的也是同一个结果。要把这项读成绿灯, 得有一个**已知存活、又在面板表之外**的对照地址"
-    "(canary)先把仪器校准, 而那个信息网关自己猜不出来。本项只能发现越界, 不能出具安全"
-    "证明 —— 请到 tailnet 后台按 docs/design-lan-panels.md 第 4 节人工核对 Access "
-    "controls。"
+    "%s:%d（面板表之外的地址）%s，但这无法证明 Access controls 已收紧: 该地址可能本来就没有设备，"
+    "没有收紧时结果也一样。本项只能发现越权访问，请在 Tailscale 后台按 docs/design-lan-panels.md 第 4 节检查 "
+    "Access controls。"
 )
 
 
@@ -3028,7 +2960,7 @@ def check_deep_lan_acl():
         return None
     pick = _lan_probe_target(cfg)
     if pick is None:
-        return ("warn", name, "挑不出可用的探测地址(面板表里没有 IPv4 上游?), 本项没跑")
+        return ("warn", name, "没有可用的测试地址（面板表中可能没有 IPv4 地址），未检查")
     ip_, port, ref = pick
     import socket
     s = socket.socket()
@@ -3037,22 +2969,21 @@ def check_deep_lan_acl():
         s.connect((ip_, port))
         s.close()
         return ("fail", name,
-                "从网关能连上 %s:%d —— 它**不在**面板表里, 说明 tailnet ACL 没有收窄到"
-                "只允许那几个 IP:端口。一台被拿下的网关因此能摸到你家整个网段。"
-                "去 tailnet 后台按 docs/design-lan-panels.md 第 4 节的模板配 ACL。" % (ip_, port))
+                "网关可以连接面板表之外的 %s:%d，说明 Tailscale 的 ACL 范围过宽，网关一旦被入侵，"
+                "整个家庭网段都可能被访问。请在 Tailscale 后台按 docs/design-lan-panels.md 第 4 节的模板设置 "
+                "ACL。" % (ip_, port))
     except socket.timeout:
         return ("warn", name, _ACL_UNVERIFIED % (ip_, port, "连不上"))
     except ConnectionRefusedError:
         return ("fail", name,
-                "%s:%d 回了 RST —— 包**到达了对端**才会有这个回应, 说明 tailnet ACL 放行了"
-                "面板表之外的地址(参照面板 %s)。ACL 该做的是把它丢掉, 而不是让对端拒绝。"
+                "%s:%d 返回了 RST，说明 Tailscale 的 ACL 放行了面板表之外的地址（参照面板 %s）。ACL 应直接丢弃这类连接。"
                 % (ip_, port, ref))
     except OSError as e:
         # EHOSTUNREACH(113)/ENETUNREACH(101) = 包被丢在半路。看着像 ACL 在起作用, 但
         # 地址不存在时也是这个结果, 所以同样只能记成无结论。
         if getattr(e, "errno", None) in (101, 113):
             return ("warn", name, _ACL_UNVERIFIED % (ip_, port, "被丢弃"))
-        return ("warn", name, "探测没跑成(%s), 本项无结论" % e)
+        return ("warn", name, "测试未完成（%s），无法判断。" % e)
     finally:
         try:
             s.close()
@@ -3075,20 +3006,20 @@ def check_install_manifest():
     try:
         r = installset.verify()
     except Exception:  # noqa: BLE001
-        return ("warn", NAME, "核对时出错, 无法确认已装的程序文件(sudo pdg manifest verify 看详情)")
+        return ("warn", NAME, "检查时出错，无法确认已安装的程序文件。请运行 sudo pdg manifest verify 查看详情。")
     if r["state"] == "absent":
-        return ("info", NAME, "还没有安装清单(本版装机或更新完成时会写)")
+        return ("info", NAME, "没有安装清单，完成下一次更新后会自动生成。")
     if r["state"] != "ok":
-        return ("warn", NAME, "清单读不了: %s(sudo pdg manifest verify 看详情)" % r.get("why"))
-    word = {"content": "内容不同", "mode": "权限不同", "type": "不是普通文件", "missing": "缺失", "unreadable": "读不了"}
+        return ("warn", NAME, "无法读取安装清单: %s。请运行 sudo pdg manifest verify 查看详情。" % r.get("why"))
+    word = {"content": "内容不同", "mode": "权限不同", "type": "不是普通文件", "missing": "缺失", "unreadable": "无法读取"}
     strong = [i for i in r["items"] if i["status"] != "same" and i["class"] in installset.STRONG]
     if strong:
         shown = "、".join("%s(%s)" % (i["path"], word.get(i["status"], i["status"])) for i in strong[:3])
         more = " 等" if len(strong) > 3 else ""
-        return ("warn", NAME, "%d 个程序文件与清单不一致: %s%s(sudo pdg manifest verify 看详情)"
+        return ("warn", NAME, "%d 个程序文件与安装清单不一致: %s%s。请运行 sudo pdg manifest verify 查看详情。"
                 % (len(strong), shown, more))
     if r["commit_match"] is False:
-        return ("warn", NAME, "清单记的是 %s, 装着的是 %s —— 清单不是这一版写的(sudo pdg manifest verify 看详情)"
+        return ("warn", NAME, "安装清单对应 %s，当前为 %s，不一致。请运行 sudo pdg manifest verify 查看详情。"
                 % ((r["commit"] or "-")[:12], (r["head"] or "-")[:12]))
     n = sum(1 for i in r["items"] if i["class"] in installset.STRONG)
     detail = "%d 个程序文件与清单一致" % n
@@ -3098,9 +3029,9 @@ def check_install_manifest():
     if r["extra"]:
         detail += "; %s 里有 %d 个清单外的文件" % (r["module_dir"], len(r["extra"]))
     if weak or r["extra"]:
-        detail += "(sudo pdg manifest verify 看详情)"
+        detail += "（运行 sudo pdg manifest verify 查看详情）"
     if r["commit_match"] is None:
-        detail += "; 装着的版本读不到, 没比提交"
+        detail += "；无法读取当前版本，未比较版本"
     return ("ok", NAME, detail)
 
 

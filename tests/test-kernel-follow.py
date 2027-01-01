@@ -266,8 +266,8 @@ check(not kf.last_failed("v1.19.35"), "error(下载 / API 这类临时失败)不
 _real_notify, SENT, DELIVER = kf.notify, [], [True]
 kf.notify = lambda t: (SENT.append(t), DELIVER[0])[1]
 for w, k in (("下载失败(curl 退出码 22)", "下载失败"),
-             ("手机代理那种连接的检查没做成: 建不出隔离的网络环境(x)", "手机代理那种连接的检查没做成"),
-             ("换核前的体检采不到", "换核前的体检采不到"), ("查不到上游版本（403）", "查不到上游版本"), ("", "")):
+             ("未能测试手机代理连接: 无法创建测试环境（x）", "未能测试手机代理连接"),
+             ("无法获取更换前的自检结果", "无法获取更换前的自检结果"), ("无法获取官方版本（403）", "无法获取官方版本"), ("", "")):
     check(kf.why_kind(w) == k, "原因种类: %r → %r" % (w[:24], k))
 reset_state()
 kf.set_mode("upstream")
@@ -474,7 +474,7 @@ check(run_main(["compare", b0, b1])[0] == 2, "compare 读不出 → 2(不当成�
 check(run_main(["baseline", b0])[0] == 0, "baseline 有 ok 项 → 0")
 json.dump({"dns": "fail", "ctrl": "na"}, open(b1, "w"))
 rc, out = run_main(["baseline", b1])
-check(rc == 1 and "无从对照" in out, "baseline 一项 ok 都没有 → 1 并说明")
+check(rc == 1 and "无法比较" in out, "baseline 一项 ok 都没有 → 1 并说明")
 reset_state()
 check(run_main(["state", "--get", "mode"]) == (0, "pinned\n"), "state --get mode 默认 pinned")
 check(run_main(["accept", "--pin", PIN, "--bin", BIN])[0] == 1, "accept 不认 → 1")
@@ -496,7 +496,7 @@ serve(OSError("down"))
 kv = dict(l.split("=", 1) for l in kf.status(PIN, PIN, "pin", True, "amd64", True).splitlines())
 check(kv.get("verdict") == "error", "查不到上游 → error(不冒充已是最新)")
 txt = kf.status(PIN, "", "unknown")
-check("对不上" in txt and "跟发布" in txt, "人读版本: 内容对不上时明说")
+check("来源未知" in txt and "跟发布" in txt, "人读版本: 内容对不上时明说")
 
 print()
 print("══ 6b. 换核前的「手机代理那种连接」检查: 配置抽取与判定 ══")
@@ -535,8 +535,8 @@ check(not [x for x in ("S3CRET", "u.test", "203.0.113", "9090", "secret") if x i
 check(m["external-controller"] == "" and [p["server"] for p in m["proxies"]] == ["127.0.0.1"]
       and m["rules"] == ["IP-CIDR,%s/32,REJECT,no-resolve" % kf.PC_GW, "MATCH,standin"],
       "管理面关着, 唯一的出口是回环上的替身, 第一条仍是「目标是网关自己 → 拒绝」")
-check("没有开嗅探" in noenv(live(sniffer=None)) and "没有开嗅探" in noenv(live(sniffer=dict(SN, enable=False)))
-      and "没有开嗅探" in noenv([1]), "没有嗅探 / 嗅探关着 / 不是对象 → 说清楚, 不硬跑")
+check("未开启嗅探" in noenv(live(sniffer=None)) and "未开启嗅探" in noenv(live(sniffer=dict(SN, enable=False)))
+      and "未开启嗅探" in noenv([1]), "没有嗅探 / 嗅探关着 / 不是对象 → 说清楚, 不硬跑")
 check("不是内联的" in noenv(live(rule_providers=None))
       and "不是内联的" in noenv(live(rule_providers={"pdg-pure-ip": {"type": "http", "url": "https://u.test/"}})),
       "引用的规则集不在 / 要联网取 → 说清楚, 不硬跑")
@@ -570,19 +570,19 @@ check(rc == 0 and c == ["new"], "新内核过 → 0, 不去跑现在这份")
 rc, out, c = pc(POOR, GOOD)
 check(rc == 0 and c == ["new", "new"], "头一次没过、再试过了 → 0(一次抖动不冤枉新内核)")
 rc, out, c = pc(POOR, POOR, GOOD)
-check(rc == 3 and c == ["new", "new", "old"] and "现在这份内核没有这个问题" in out, "新的两次都不过、现在这份过得了 → 3(这一版的问题)")
+check(rc == 3 and c == ["new", "new", "old"] and "当前内核没有这个问题" in out, "新的两次都不过、现在这份过得了 → 3(这一版的问题)")
 rc, out, c = pc(POOR, POOR, POOR, GOOD)
 check(rc == 3 and c == ["new", "new", "old", "old"], "现在这份也给两次机会")
 rc, out, c = pc(POOR, POOR, POOR, POOR)
-check(rc == 1 and "分不清" in out, "两份都不过 → 1, 不算新版的错, 也不当成通过")
-rc, out, c = pc(kf.PCEnv("建不出隔离的网络环境"))
-check(rc == 1 and c == ["new"] and "建不出隔离的网络环境" in out, "隔离环境搭不起来 → 1, 不再白试")
-rc, out, c = pc(POOR, POOR, kf.PCEnv("建不出隔离的网络环境"))
+check(rc == 1 and "无法判断是否为新版本的问题" in out, "两份都不过 → 1, 不算新版的错, 也不当成通过")
+rc, out, c = pc(kf.PCEnv("无法创建测试环境"))
+check(rc == 1 and c == ["new"] and "无法创建测试环境" in out, "隔离环境搭不起来 → 1, 不再白试")
+rc, out, c = pc(POOR, POOR, kf.PCEnv("无法创建测试环境"))
 check(rc == 1, "跑现在这份时环境没了 → 1, 不把账算在新内核头上")
 rc, out, c = pc(OSError(28, "No space left on device"))
 check(rc == 1 and c == ["new"] and "No space" in out, "临时文件写不成(磁盘满)→ 1, 说清原因, 不抛异常")
 rc, out, c = pc(GOOD, cfg=PCD + "/nope")
-check(rc == 1 and not c and "读不出" in out, "现网配置读不出 → 1, 一次都不跑")
+check(rc == 1 and not c and "无法读取" in out, "现网配置读不出 → 1, 一次都不跑")
 rc, out, c = pc((False, "x <b>&\n y"), POOR, POOR, (False, "a<i>&b"))
 check(rc == 1 and not [x for x in "<>&\n" if x in out], "原因里的 < > & 和换行去掉(会进 Telegram 与 journal)")
 kf._pc_run = real_run
@@ -625,7 +625,7 @@ check(not one(inner(up=False))[0][0], "没起来 → 不过")
 check(not one(inner(before=[True, False]))[0][0] and not one(inner(before=[]))[0][0], "一开始就不通 / 没测到 → 不过")
 check(not one(inner(after=[True, False]))[0][0] and not one(inner(after=[]))[0][0], "之后不通 / 没测到 → 不过")
 r = one(inner(closed=kf.PC_SILENT - 1))[0]
-check(not r[0] and "测不出结果" in r[1], "不发数据的连接没有全被关掉 → 测不出, 不当成过")
+check(not r[0] and "无法测试" in r[1], "不发数据的连接没有全被关掉 → 测不出, 不当成过")
 check(not one(kf.subprocess.TimeoutExpired("x", 1))[0][0], "跑超时 → 不过")
 check(str(one(inner(env="nft: 不行"))[0]).startswith("PCEnv") and str(one(Done("", "unshare: 不许"))[0]).startswith("PCEnv")
       and str(one(FileNotFoundError())[0]).startswith("PCEnv"), "nft 不行 / 没有输出 / 没有 unshare → 是环境的事")
@@ -646,9 +646,9 @@ lvl, _, dt = checks.check_mihomo_binary(_bin=BIN, _arch="amd64")
 check(lvl == "fail", "没有跟随记录: 内容 ≠ 钉值 → fail")
 up_state(nxt, sha)
 lvl, _, dt = checks.check_core_version(_bin=BIN)
-check(lvl == "ok" and "跟随上游" in dt and REALPIN in dt, "跟上游且被认: 版本判据 ok, 文案说是跟随、并给出钉值(%s)" % dt[:60])
+check(lvl == "ok" and "跟上游" in dt and REALPIN in dt, "跟上游且被认: 版本判据 ok, 文案说是跟随、并给出钉值(%s)" % dt[:60])
 lvl, _, dt = checks.check_mihomo_binary(_bin=BIN, _arch="amd64")
-check(lvl == "ok" and "跟随" in dt and "E2E" in dt, "跟上游且被认: 内容判据 ok, 文案说明不是钉值、没过 E2E")
+check(lvl == "ok" and "跟上游" in dt and "未经本项目测试" in dt, "跟上游且被认: 内容判据 ok, 文案说明不是钉值、没过 E2E")
 up_state(nxt, sha, mode="pinned")
 check(checks.check_core_version(_bin=BIN)[0] == "fail" and checks.check_mihomo_binary(_bin=BIN, _arch="amd64")[0] == "fail",
       "改回跟发布 → 两条都按钉值判(fail)")
@@ -661,9 +661,9 @@ if os.geteuid() != 0:
     os.chmod(kf.STATE, 0)
     lv, _, dv = checks.check_core_version(_bin=BIN)
     lb, _, db = checks.check_mihomo_binary(_bin=BIN, _arch="amd64")
-    check(lv == "warn" and "无结论" in dv and "sudo pdg doctor" in dv,
+    check(lv == "warn" and "root 权限" in dv and "sudo pdg doctor" in dv,
           "非 root 读不到跟随记录: 版本判据 warn + 无结论 + 指向 sudo(不报成不符)")
-    check(lb == "warn" and "无结论" in db, "非 root 读不到跟随记录: 内容判据 warn + 无结论(不报成内容被换过)")
+    check(lb == "warn" and "root 权限" in db and "sudo pdg doctor" in db, "非 root 读不到跟随记录: 内容判据 warn + 无结论(不报成内容被换过)")
     os.chmod(kf.STATE, 0o600)
 else:
     print("[SKIP] 以 root 运行, 读不到记录那一格未验, 不是通过")

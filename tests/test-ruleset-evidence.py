@@ -125,9 +125,9 @@ print("\n== 5. 文案要分清「发现不兼容」与「没验过运行期」==
 r = ask({"a": {"url": "https://x/y.yaml", "label": "R"}})
 txt = r[2] if r else ""
 if r and r[0] == "warn":
-    (ok if ("未读取" in txt or "未验证" in txt or "无法证明" in txt or "不能证明" in txt)
+    (ok if ("无法读取内核状态" in txt and "未能确认" in txt)
      else bad)("warn 文案点明「本项没读运行期 provider 状态」(实得: %s)" % txt[:70])
-    (ok if ("加载" not in txt or "不能证明" in txt or "无法证明" in txt) else bad)(
+    (ok if ("加载" not in txt or "未能确认是否已加载" in txt) else bad)(
         "warn 文案不再宣称「均可被 mihomo 加载」(实得: %s)" % txt[:70])
 else:
     bad("拿不到 warn, 文案无从检查(实得 %r)" % (r,))

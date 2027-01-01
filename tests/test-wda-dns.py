@@ -163,7 +163,7 @@ for what, edit in (("老版本渲染的, 没有这一段", lambda c: c.pop("dns"
     old_config(edit)
     row = doctor() or ("没显示", "")
     eq("自检: 配置是旧的(%s)→ 黄灯, 不是红灯, 说清点哪里" % what,
-       (row[0], "解锁多半没起作用" in row[1], "再点一次「🔓 解锁走 WDA」" in row[1]), ("warn", True, True))
+       (row[0], "解锁可能未生效" in row[1], "再次点击「🔓 解锁走 WDA」" in row[1]), ("warn", True, True))
 eq("照自检说的点一次 🔓(不先关): 配置重写, 自检转绿", (bot.set_wda_mode(True)[0], doctor(), Path(bot.MIHOMO_CFG).read_bytes() == on_bytes),
    (True, FINE, True))
 src = (ROOT / "deploy/bot/pdg-bot.py").read_text(encoding="utf-8")

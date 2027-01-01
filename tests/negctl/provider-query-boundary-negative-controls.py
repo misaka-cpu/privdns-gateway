@@ -60,8 +60,8 @@ def lift(rel, pattern, max_lines=20, flags=re.M | re.S):
 OPENER = lift(CHECKS, r'^    return urllib\.request\.build_opener\(urllib\.request\.ProxyHandler\(\{\}\), _NoRedirect\(\)\)$')
 # 地址族的保留点在**返回那一行**(v1.11.13+ 改成 ipaddress 严格解析后再拼回去)。
 V6KEEP = lift(CHECKS, r'^    return "http://%s:%s" % \(\(\("\[%s\]" % host\) if ip\.version == 6 else host\), port\), ""$')
-VALERR = lift(CHECKS, r'^    try:\n        ip = ipaddress\.ip_address\(host\)\n    except ValueError:\n.*?不对名字做解析"\)$')
-STRICT = lift(CHECKS, r'^    try:\n        ip = ipaddress\.ip_address\(host\)\n.*?^        return None, "external-controller 不在回环 —— 本项不主动连非回环管理端口"$')
+VALERR = lift(CHECKS, r'^    try:\n        ip = ipaddress\.ip_address\(host\)\n    except ValueError:\n.*?（127\.0\.0\.0/8 或 ::1），未连接"\)$')
+STRICT = lift(CHECKS, r'^    try:\n        ip = ipaddress\.ip_address\(host\)\n.*?^        return None, "external-controller 不是本机地址，未连接"$')
 PRIO   = lift(CHECKS, r'^    note = \(.*?\n    if missing:$')
 GATEQ  = lift(PQB, r'^    p = subprocess\.run\(\[sys\.executable, "-c", CTRL,.*?驱动异常:" \+ \(p\.stdout \+ p\.stderr\)\[:120\]\]$')
 
@@ -85,7 +85,7 @@ MUT = [
                '        if host == "localhost":\n'
                '            # 变异: 只把名字放行, 真正连到哪里交给系统解析器决定\n'
                '            return "http://%s:%s" % (host, port), ""\n'
-               '        return None, "external-controller 是主机名或非法数字地址"', 1)]),
+               '        return None, "external-controller 不是数字形式的本机地址"', 1)]),
     ("⑥ 撤销「严格解析地址」(换回只比形状的 127.* 正则)", CHECKS,
      [(STRICT, '    # 变异: 只比形状, 不做地址解析 —— 127.999.1.1 这类非法地址会被放行\n'
                '    if not re.match(r"^127\\.\\d+\\.\\d+\\.\\d+$", host) and host != "::1":\n'

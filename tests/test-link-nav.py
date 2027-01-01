@@ -76,18 +76,20 @@ else:
     ok("项目里还没有指向 %s 的返回按钮(可新建)" % WANT_CB)
 
 
-# ── 2. 自检那边确实不提链路测试(否则「返回自检」就说得通了) ─────────────────
+# ── 2. 自检那边确实不把人引到链路测试(否则「返回自检」就说得通了) ─────────────
+# 可以说「手机链路测试无法检查 DoT」(讲的是哪个功能受影响), 但不能有去那里的入口, 也不能叫人去点。
 others = []
 for fn in ("doctor.py", "checks.py"):
     p = os.path.join(ROOT, "deploy", "bot", fn)
     if os.path.exists(p):
         t = io.open(p, encoding="utf-8").read()
-        if "linktest" in t or "手机链路测试" in t:
+        said = [s for s in re.findall(r'"([^"\n]*)"', t) if "手机链路测试" in s]
+        if "linktest" in t or any(re.search(r"请|点击|前往|「[^」]*手机链路测试", s) for s in said):
             others.append(fn)
 if others:
-    bad("自检侧 %s 提到了链路测试 —— 那「返回自检」可能是有意的, 判据要重议" % others)
+    bad("自检侧 %s 把人引到了链路测试 —— 那「返回自检」可能是有意的, 判据要重议" % others)
 else:
-    ok("自检侧(doctor.py / checks.py)完全不提链路测试 —— 它不是链路测试的来处")
+    ok("自检侧(doctor.py / checks.py)没有去链路测试的入口或指引 —— 它不是链路测试的来处")
 
 
 # ── 3. 四屏的退出键 ─────────────────────────────────────────────────────────

@@ -164,8 +164,8 @@ nc(2, "下载 URL 改用应答里的 browser_download_url", K,
    '"url": hits[0].get("browser_download_url") or "https://github.com/%s/releases/download/%s/%s" % (UPSTREAM, t, name),',
    [PY])
 nc(3, "资产没有 digest 也放行", K,
-   '    if not m:\n        raise KFError("%s 没有 sha256 asset digest',
-   '    if not m:\n        m = DIGEST_RE.match("sha256:" + "0" * 64)\n    if not m:\n        raise KFError("%s 没有 sha256 asset digest',
+   '    if not m:\n        raise KFError("官方未提供文件摘要，无法校验，未更换")',
+   '    if not m:\n        m = DIGEST_RE.match("sha256:" + "0" * 64)\n    if not m:\n        raise KFError("官方未提供文件摘要，无法校验，未更换")',
    [PY])
 nc(4, "认不认时不比内容摘要", K,
    "    if got != sha:\n        return False, \"\", \"内容与本机记录不一致",
@@ -186,8 +186,8 @@ nc(8, "换核前不核归档摘要", KS,
    '  if ! pdg_verify_sha256 "$tmp/m.gz" "$asha" "mihomo $ver 归档 ($arch)"; then',
    '  if ! true; then', [SH])
 nc(9, "体检变差也不换回", KS,
-   '  if (( regressed )); then\n    KF_WHY="换核后不如换核前',
-   '  if (( 0 )); then\n    KF_WHY="换核后不如换核前', [SH])
+   '  if (( regressed )); then\n    KF_WHY="更换后自检结果变差',
+   '  if (( 0 )); then\n    KF_WHY="更换后自检结果变差', [SH])
 nc(10, "pdg update 不再保留被认的上游内核", P,
    '  if [[ -f "$kf" ]] && kv="$(python3 "$kf" accept --pin "$ver" --bin "$bindir/mihomo" 2>/dev/null)"; then',
    '  if false && kv="$(python3 "$kf" accept --pin "$ver" --bin "$bindir/mihomo" 2>/dev/null)"; then', [SH])
@@ -234,10 +234,10 @@ nc(23, "不发数据的连接没被关掉也往下判", K,
 nc(24, "检查没做成当成通过", KS,
    '    0) c_g "  $out";;\n', '    0|1|2) c_g "  $out";;\n', [SH])
 nc(25, "过不了也照换", KS,
-   '    3) KF_WHY="$out"; c_y "  $KF_WHY → 拒绝换核, 现有内核一字节未动"; rm -rf "$tmp"; return 1;;',
+   '    3) KF_WHY="$out"; c_y "  $KF_WHY → 未更换，现有内核未改动"; rm -rf "$tmp"; return 1;;',
    '    3) c_y "  $out";;', [SH])
 nc(26, "新旧都过不了算成新内核的错(自动从此不再试)", K,
-   'return 1, "新内核和现在这份都过不了', 'return 3, "新内核和现在这份都过不了', [PY, RB, SH])
+   'return 1, "新内核与当前内核均未通过测试', 'return 3, "新内核与当前内核均未通过测试', [PY, RB, SH])
 nc(27, "隔离环境搭不起来当成通过", K,
    "    except PCEnv as e:\n        return 1, str(e)", "    except PCEnv as e:\n        return 0, str(e)", [PY, RB, SH])
 nc(28, "不发数据的连接只开 3 条(喂不满上游的计数)", K,

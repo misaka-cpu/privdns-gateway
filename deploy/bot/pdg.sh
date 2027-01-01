@@ -2622,7 +2622,7 @@ _update_core_binary(){
   # 不降级。判定在 kernelfollow.py(与 doctor 同一份); 模块不在 / 判不出来一律当"不认", 照常换回钉值。
   local kf="$REPO_DIR/deploy/bot/kernelfollow.py" kv
   if [[ -f "$kf" ]] && kv="$(python3 "$kf" accept --pin "$ver" --bin "$bindir/mihomo" 2>/dev/null)"; then
-    c_g "mihomo 内核跟随上游: 保留 $kv(不低于发布钉值 $ver)"; return 0
+    c_g "内核跟上游: 保留 $kv(不低于指定版本 $ver)"; return 0
   fi
   c_g "更新 mihomo 内核 → $ver …"
   # 裸 `tmp=$(mktemp -d)` 在 set -uo pipefail(**无 -e**)下会留下空串继续跑, 下载目标于是
@@ -7224,7 +7224,7 @@ _platform_note(){ _kf notify "$1" >/dev/null 2>&1; PF_NOTIFIED=1; }
 _platform_exit_notify(){
   if [[ "$PF_NOTIFIED" != 1 ]]; then
     [[ -n "$PF_LOG" && -s "$PF_LOG" ]] && cat "$PF_LOG" >&"$PF_OUT"   # 输出照样留进 journal
-    _platform_note "⚠️ <b>$(_kernel_host)</b> 平台切换没有做完: 已有别的 pdg 操作在运行, 或中途退出了。现在是哪个平台以 sudo pdg status 为准。"
+    _platform_note "⚠️ <b>$(_kernel_host)</b> 平台切换未完成: 有其他操作正在进行，或任务意外退出。请运行 sudo pdg status 确认当前平台。"
   fi
   [[ -n "$PF_LOG" ]] && rm -f "$PF_LOG"
   return 0
@@ -7280,15 +7280,15 @@ _platform_notify_run(){
   if (( _pf_rc == 0 )); then
     _pf_doc="$(grep -oE '\([0-9]+ 失败 / [0-9]+ 警告\)' <<<"$_pf_plain" | tail -1)"
     if [[ "$_pf_doc" == "(0 失败 / 0 警告)" ]]; then _pf_doc=" 切换后自检全部正常。"
-    elif [[ -n "$_pf_doc" ]]; then _pf_doc=" ⚠️ 切换后自检 ${_pf_doc//[()]/}, 点「🩺 自检」看。"
-    elif grep -q '自检有未通过项' <<<"$_pf_plain"; then _pf_doc=" ⚠️ 切换后自检有未通过项, 点「🩺 自检」看。"
+    elif [[ -n "$_pf_doc" ]]; then _pf_doc=" ⚠️ 切换后自检 ${_pf_doc//[()]/}，请点击「🩺 自检」查看。"
+    elif grep -q '自检有未通过项' <<<"$_pf_plain"; then _pf_doc=" ⚠️ 切换后有自检项未通过，请点击「🩺 自检」查看。"
     else _pf_doc=""; fi
     if [[ "$_pf_p" == ios ]]; then
-      _pf_next="下一步: bot「📱 客户端接入 → 📱 iOS 描述文件」生成并装到 iPhone 上。"
+      _pf_next="请在「📱 客户端 → 📱 iOS 描述文件」中生成描述文件，并安装到 iPhone。"
     else
-      _pf_next="下一步: 在 Android 手机上把「私密 DNS」设成「📱 客户端接入」里给的主机名。"
+      _pf_next="请在 Android 手机上将「私密 DNS」设为「📱 客户端」中显示的主机名。"
     fi
-    _platform_note "✅ $_pf_h 手机平台已切到 <b>$(_platform_name "$_pf_p")</b>(原 $(_platform_name "$_pf_cur"))。$_pf_next 手机接上后建议在服务器跑 <code>sudo pdg detect-cidr</code> 核一下内网卡段。$_pf_doc"
+    _platform_note "✅ $_pf_h 手机平台已切到 <b>$(_platform_name "$_pf_p")</b>(原 $(_platform_name "$_pf_cur"))。$_pf_next 手机连接后，建议在服务器上运行 <code>sudo pdg detect-cidr</code> 检查内网卡段。$_pf_doc"
     return 0
   fi
   _pf_why="$(grep -m1 '❌' <<<"$_pf_plain")"; _pf_why="${_pf_why#"${_pf_why%%[![:space:]]*}"}"
@@ -7297,13 +7297,13 @@ _platform_notify_run(){
   if grep -qE '已恢复到原平台|已按本次快照恢复到切换前' <<<"$_pf_plain"; then
     _pf_restored="已恢复到原平台 $(_platform_name "$_pf_cur")。"
   elif grep -qE '恢复未完成|没有确认恢复' <<<"$_pf_plain"; then
-    _pf_restored="⚠️ 还原没做完 —— 到服务器上跑 sudo pdg status 与 sudo pdg doctor 看; 本次快照仍在。"
+    _pf_restored="⚠️ 未能完全恢复，请在服务器上运行 sudo pdg status 和 sudo pdg doctor 检查。切换前的快照仍保留。"
   elif grep -q '未改动任何东西' <<<"$_pf_plain"; then
-    _pf_restored="没有改动任何东西, 仍是 $(_platform_name "$_pf_cur")。"
+    _pf_restored="未做任何改动，当前仍为 $(_platform_name "$_pf_cur")。"
   else
-    _pf_restored="现在是哪个平台以 sudo pdg status 为准。"
+    _pf_restored="请运行 sudo pdg status 确认当前平台。"
   fi
-  _platform_note "❌ $_pf_h 手机平台切到 $(_platform_name "$_pf_p") 没成: $(_platform_html "$_pf_why") $_pf_restored"
+  _platform_note "❌ $_pf_h 未能切换到 $(_platform_name "$_pf_p"): $(_platform_html "$_pf_why") $_pf_restored"
   return "$_pf_rc"
 }
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """文案必须与当前行为一致(历史记录不动, 但"现在怎么工作"不许说错)。
 
-守三处曾经说错的:
+守四处曾经说错的:
   1. WLOC: 这一节原本守"热加载按 mtime"那句错话。该功能已**退役**, 现在守的是退役本身没
      说漏 —— 面向用户的文档不许再教人怎么用它, 设计文档保留但要标明是历史记录, 而且必须
      交代"网关删不掉手机上已经给出的证书信任, 那一步只有用户自己能做"。
@@ -10,9 +10,14 @@
   3. 端口清单: 写死一串全平台端口, 于是 iOS 机器上 doctor 声称 GMS 5228-5230 已就位
      (那段装机就剥掉了)。:81 当初也按"仅 iOS"写; 6.1B 起 pdg-probe81 是两平台公共件
      (install.sh 无条件装, nft 模板对内网卡段放行 81 无平台分叉), 文档再写"Android 不装"就是错的。
+  4. 自检说明: 曾经带着 `**`、<code> 和没转义的尖括号, 命令行里露标记, Bot 里整页退成纯文本。
 """
+import ast
+import importlib.util
+import os
 import re
 import sys
+import types
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -136,5 +141,38 @@ if "8445" not in _pp:
 if re.search(r'"8445[^"]*(仅 iOS|仅 Android)', _pp):
     bad("8445 被标成了某平台专属 —— 它是两平台共用的 Telegram SOCKS5")
 ok("8445 仍是两平台共用的 Telegram SOCKS5")
+
+# ── 4. 自检的说明是纯文本 ───────────────────────────────────────────────────
+# 同一句话要在三个地方显示: 命令行原样打出, Bot 的自检页和异常告警转义之后放进 HTML。所以里面不能有任何标记:
+# `**加粗**` 哪边都不认, <code> 在命令行里会原样露出来; 而 <内网段> 这样的占位只要 Bot 那边漏了转义, Telegram
+# 就不认整页格式, 退回纯文本后满屏都是 <b>。
+_tree = ast.parse(checks)
+_docs = {id(n.body[0].value) for n in ast.walk(_tree)
+         if isinstance(n, (ast.Module, ast.ClassDef, ast.FunctionDef)) and isinstance(n.body[0], ast.Expr)}
+_said = [n.value for n in ast.walk(_tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)
+         and id(n) not in _docs and re.search(r"[\u4e00-\u9fff]", n.value)]
+if len(_said) < 200:
+    bad(f"checks.py 里只找到 {len(_said)} 句说明, 这一节等于没查")
+for s in _said:
+    if re.search(r"\*\*|</?(?:b|i|code|pre)>|&(?:lt|gt|amp);", s):
+        bad(f"自检说明里带着标记, 命令行里会原样露出来: {s[:80]}")
+ok(f"自检的 {len(_said)} 句说明里都没有加粗、<code> 或转义过的尖括号")
+
+os.environ.setdefault("PDG_BOT_TOKEN", "x:y")
+_spec = importlib.util.spec_from_file_location("pdg_bot", ROOT / "deploy/bot/pdg-bot.py")
+sys.path.insert(0, str(ROOT / "deploy/bot"))
+_bot = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_bot)
+sys.modules["checks"] = types.SimpleNamespace(run=lambda *a: [
+    ("fail", "代理入口", "修复: ip saddr <内网段> & 重启"), ("ok", "平台", "ios")])
+_page = _bot.doctor_text()
+if "<内网段>" in _page or "&lt;内网段&gt; &amp; 重启" not in _page:
+    bad(f"自检页没有转义说明里的尖括号, 整页会退回纯文本: {_page!r}")
+if "<b>代理入口</b>: " not in _page or "🔴 有问题" not in _page:
+    bad(f"自检页自己的格式不见了: {_page!r}")
+sys.modules["checks"] = types.SimpleNamespace(run=lambda *a: (_ for _ in ()).throw(RuntimeError("<x>")))
+if "<x>" in _bot.doctor_text():
+    bad("自检自己出错时, 报错原文没有转义")
+ok("自检页: 说明里的尖括号都转义, 页面自己的加粗照旧")
 
 print("\n通过 %d 项断言" % pass_n)

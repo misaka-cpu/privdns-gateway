@@ -65,7 +65,7 @@ WARN_RET = '''    return ("warn", name, "%d 个: 静态元数据里未发现已�
                           "但本项**没有读取 mihomo 运行期 provider 状态**, 因此不能证明这些规则"
                           "已经被加载、下载成功或解析出条目 —— 只说明形态上没问题。" % len(meta))'''
 JSON_FAIL = '''    except Exception:  # noqa: BLE001'''
-SRS_FAIL = '''        return ("fail", name, "这些是 sing-box 二进制 .srs, mihomo 读不了 → 分流不会生效, "'''
+SRS_FAIL = '''        return ("fail", name, "以下规则集为 .srs 格式，不受支持，分流不会生效，也无法更新 PrivDNS Gateway: "'''
 
 MUT = [
     ("① supported 格式改回 ok(假绿本体)",
@@ -75,8 +75,8 @@ MUT = [
        '                          "已经被加载、下载成功或解析出条目 —— 只说明形态上没问题。" % len(meta))',
        '"" % len(meta))', 1)], [T_EV]),
     ("③ JSON 损坏改回 None(把无结论说成没配过)",
-     [('        return ("fail", name, "%s 解析不了(不是合法 JSON)—— 规则集元数据损坏, "',
-       '        return None  # 变异\n        return ("fail", name, "%s 解析不了(不是合法 JSON)—— 规则集元数据损坏, "',
+     [('        return ("fail", name, "%s 已损坏（不是有效的 JSON），无法读取规则集。',
+       '        return None  # 变异\n        return ("fail", name, "%s 已损坏（不是有效的 JSON），无法读取规则集。',
        1)], [T_EV]),
     ("④ .srs 从 fail 降成 warn",
      [(SRS_FAIL, SRS_FAIL.replace('("fail", name,', '("warn", name,', 1), 1)], [T_EV, T_IN]),

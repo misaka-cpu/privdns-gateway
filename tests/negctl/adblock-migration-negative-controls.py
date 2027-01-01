@@ -116,7 +116,7 @@ DUP = ('  if [[ "$n_pl" -gt 1 || "$n_sq" -gt 1 ]]; then\n'
        '    return 1\n'
        '  fi\n')
 DOCTOR = ('        if intent:\n'
-          '            return ("fail", name, "profile 里写着已启用, 但 mosdns 配置里根本没有去广告受管块 "\n')
+          '            return ("fail", name, "已设为启用，但 mosdns 配置中没有去广告规则，未生效。请运行 sudo pdg update 修复。")\n')
 
 # 每格 = (标签, 文件, [(锚点, 替换, 预期命中数)], 期望转红的关键词)
 MUTATIONS = [
@@ -153,7 +153,7 @@ MUTATIONS = [
     ("⑪ doctor 把'启用了却没装上'判成绿", CHK,
      [(DOCTOR,
        '        if intent:\n'
-       '            return ("ok", name, "去广告受管块不在, 但先当它没事 "\n', 1)],
+       '            return ("ok", name, "去广告受管块不在, 但先当它没事")\n', 1)],
      "doctor 判 fail"),
     ("⑫ 只加一行无关注释(反向对照)", PART,
      [("migrate_adblock(){", "# (负控的空转对照, 不改变任何行为)\nmigrate_adblock(){", 1)],

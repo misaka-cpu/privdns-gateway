@@ -137,7 +137,7 @@ check(is_(r, *OK) and len(seen) == 1, "对端回的是 TLS 告警: 那头真的�
 
 print("══ 2. 手机那种不通、报域名的通 → 内核不认 ══")
 r, seen, _t = run(lambda ip, sni, n: "close" if ip else "tls")
-check(is_(r, *KER, "内核不认", "重启服务", "pdg restart"), "判内核, 给出下一步: %s" % (r,))
+check(is_(r, *KER, "内核无法处理", "重启服务", "pdg restart"), "判内核, 给出下一步: %s" % (r,))
 check(len(seen) == 1 + 3 * 4 and sum(1 for s in seen if not s[0]) == 6
       and {(s[1], s[4]) for s in seen if not s[0]} == {(G, G), (C, C)},
       "先一条, 再三轮、每轮两个网站各发手机那种与报域名的(共 %d 条)" % len(seen))
@@ -178,12 +178,12 @@ for name, ch in (("没有本机入口", lambda c: c.pop("listeners")),
                  ("rules 不是列表", lambda c: c.update(rules=5))):
     cfg(ch)
     r, seen, _t = run()
-    check(is_(r, "info", "代理链路", "没测") and not seen, name)
+    check(is_(r, "info", "代理链路", "未测试") and not seen, name)
 with open(checks.MIHOMO_CFG, "w", encoding="utf-8") as fh:
     fh.write("redir-port: 7893\nrules:\n  - MATCH,DIRECT\n")
-check(is_(run()[0], "info", "代理链路", "没测"), "配置是手写的 YAML(不是 JSON)")
+check(is_(run()[0], "info", "代理链路", "未测试"), "配置是手写的 YAML(不是 JSON)")
 checks.MIHOMO_CFG = os.path.join(WORK, "none")
-check(is_(run()[0], "info", "代理链路", "没测"), "配置文件不在")
+check(is_(run()[0], "info", "代理链路", "未测试"), "配置文件不在")
 
 print("══ 6. 口没开 ══")
 s = socket.create_server(("127.0.0.1", 0))
@@ -191,10 +191,10 @@ FREE = s.getsockname()[1]
 s.close()
 cfg(port=FREE)
 r, _s, _t = run()
-check(is_(r, *KER, str(FREE), "本机入口"), "本机入口没开 → 说入口没开, 不说节点断了: %s" % (r,))
+check(is_(r, *KER, str(FREE), "Telegram 代理端口"), "本机入口没开 → 说入口没开, 不说节点断了: %s" % (r,))
 cfg(lambda c: c.update({"redir-port": FREE}))
 r, _s, _t = run()
-check(is_(r, *KER, str(FREE), "没有人接"), "入口通, 但手机走的那个口没开 → 🔴")
+check(is_(r, *KER, str(FREE), "手机无法使用代理"), "入口通, 但手机走的那个口没开 → 🔴")
 E2 = Entry("127.0.0.2")
 cfg(lambda c: c["listeners"][0].update(listen="127.0.0.2", port=E2.port))
 r, _s, _t = run()

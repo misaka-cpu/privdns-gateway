@@ -169,11 +169,11 @@ nc(9, "doctor 对 unit 不同也给 🟡", C,
    'strong = [i for i in r["items"] if i["status"] != "same" and i["class"] in installset.STRONG]',
    'strong = [i for i in r["items"] if i["status"] != "same"]', "只有 unit 不同")
 nc(10, "doctor 没有清单时给 🟡", C,
-   'return ("info", NAME, "还没有安装清单(本版装机或更新完成时会写)")',
-   'return ("warn", NAME, "还没有安装清单(本版装机或更新完成时会写)")', "没有清单 → ℹ️")
+   'return ("info", NAME, "没有安装清单，完成下一次更新后会自动生成。")',
+   'return ("warn", NAME, "没有安装清单，完成下一次更新后会自动生成。")', "没有清单 → ℹ️")
 nc(11, "doctor 对程序文件不同给 🔴", C,
-   'return ("warn", NAME, "%d 个程序文件与清单不一致: %s%s(sudo pdg manifest verify 看详情)"',
-   'return ("fail", NAME, "%d 个程序文件与清单不一致: %s%s(sudo pdg manifest verify 看详情)"',
+   'return ("warn", NAME, "%d 个程序文件与安装清单不一致: %s%s。请运行 sudo pdg manifest verify 查看详情。"',
+   'return ("fail", NAME, "%d 个程序文件与安装清单不一致: %s%s。请运行 sudo pdg manifest verify 查看详情。"',
    "没有一种给 🔴")
 nc(12, "doctor 这一项没接进 ALL", C,
    "       check_transactions, check_install_manifest]\n", "       check_transactions]\n",

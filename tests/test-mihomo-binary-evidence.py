@@ -10,7 +10,7 @@
 现在分成两条, 措辞必须能区分"自报版本"与"文件内容摘要":
   check_core_version   —— 绝对路径 + 退出码 + 自报版本精确相等
   check_mihomo_binary  —— 该文件内容的 SHA256 等于该架构的钉值
-四态: 缺失/版本不符/摘要不符 → fail; 架构未知或读不到钉值 → warn 且明说无结论; 全中 → ok。
+四态: 缺失/版本不符/摘要不符 → fail; 架构未知或读不到钉值 → warn 且明说无法判断; 全中 → ok。
 """
 import os
 import subprocess
@@ -90,8 +90,8 @@ for name, setup, want in cases:
     else:
         bad("[%s] 期望 %s, 实得 %s: %s" % (name, want, lvl, detail))
 lvl, _, detail = checks.check_core_version(_bin=good, _pin="")
-(ok if lvl == "warn" and "无结论" in detail else
- bad)("[读不到钉死版本] → warn 且明说无结论(实得 %s: %s)" % (lvl, detail))
+(ok if lvl == "warn" and "无法判断" in detail else
+ bad)("[读不到钉死版本] → warn 且明说无法判断(实得 %s: %s)" % (lvl, detail))
 
 print()
 print("══ 3. check_mihomo_binary 四态 ══")
@@ -103,23 +103,26 @@ lvl, _, d = checks.check_mihomo_binary(_bin=good, _pin=GOOD_SHA, _arch="amd64")
 (ok if lvl == "ok" else bad)("[内容与钉值一致] → ok(实得 %s)" % lvl)
 lvl, _, d = checks.check_mihomo_binary(_bin=drift, _pin=GOOD_SHA, _arch="amd64")
 (ok if lvl == "fail" else bad)("[同版本、内容不符] → fail(实得 %s)" % lvl)
-(ok if "内容" in d else bad)("[同版本、内容不符] 文案点明是**内容**不符: %s" % d[:56])
+(ok if "文件" in d and sha_of(drift)[:12] in d and GOOD_SHA[:12] in d else
+ bad)("[同版本、内容不符] 文案点明不一致的是**文件**, 并给出两边的摘要: %s" % d[:56])
 lvl, _, d = checks.check_mihomo_binary(_bin=os.path.join(WORK, "nosuch"), _pin=GOOD_SHA, _arch="amd64")
 (ok if lvl == "fail" else bad)("[文件不存在] → fail(实得 %s)" % lvl)
 lvl, _, d = checks.check_mihomo_binary(_bin=good, _arch="riscv64")
-(ok if lvl == "warn" and "无结论" in d else
- bad)("[未知架构] → warn 且明说无结论(实得 %s: %s)" % (lvl, d))
+(ok if lvl == "warn" and "无法判断" in d else
+ bad)("[未知架构] → warn 且明说无法判断(实得 %s: %s)" % (lvl, d))
 lvl, _, d = checks.check_mihomo_binary(_bin=good, _pin="", _arch="amd64")
-(ok if lvl == "warn" and "无结论" in d else
- bad)("[读不到钉值] → warn 且明说无结论(实得 %s: %s)" % (lvl, d))
+(ok if lvl == "warn" and "无法判断" in d else
+ bad)("[读不到钉值] → warn 且明说无法判断(实得 %s: %s)" % (lvl, d))
 
 print()
 print("══ 4. 两条判据的措辞必须能区分「自报版本」与「文件内容」 ══")
 mk(good, PIN_VER, "OFFICIAL")
 _, _, dv = checks.check_core_version(_bin=good)
 _, _, db = checks.check_mihomo_binary(_bin=good, _pin=sha_of(good), _arch="amd64")
-(ok if "自报" in dv else bad)("版本判据的文案里出现「自报」: %s" % dv[:56])
-(ok if ("内容" in db or "sha256" in db) else bad)("内容判据的文案里出现「内容/sha256」: %s" % db[:56])
+# 版本那句只说版本, 不能让人以为文件内容也核过; 内容那句点明是文件, 并带上摘要。
+(ok if "版本" in dv and "文件" not in dv and "sha256" not in dv else
+ bad)("版本判据的文案只说版本, 不提文件: %s" % dv[:56])
+(ok if "文件" in db and "sha256" in db else bad)("内容判据的文案点明是文件并带摘要: %s" % db[:56])
 (bad if "版本随项目发布更新" in dv else
  ok)("旧那句「版本随项目发布更新」已经不在(它对任何版本都绿)")
 
