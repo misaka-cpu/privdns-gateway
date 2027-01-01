@@ -6067,12 +6067,25 @@ PY
 # 回填已有的显式出口域名 → 有改动才重启 mosdns。幂等。
 migrate_custom_hijack(){
   local mc=/etc/mosdns/config.yaml hj=/etc/mosdns/rules/custom_hijack.txt sb=/etc/sing-box/config.json out
+  local ul=/etc/mosdns/rules/unlock.txt
   [[ -f "$mc" ]] || return 0
   install -d -m755 /etc/mosdns/rules 2>/dev/null || true
-  if ! out=$(python3 - "$mc" "$sb" "$hj" <<'MIGPY'
+  if ! out=$(python3 - "$mc" "$sb" "$hj" "$ul" <<'MIGPY'
 import json, os, re, sys
-mc, sb, hj = sys.argv[1], sys.argv[2], sys.argv[3]
+mc, sb, hj, ul = sys.argv[1:5]
 changed = False
+
+# WDA 那条规则不是用户点名的: 内容与 unlock.txt 完全相同的那条 jp 规则(与 pdg-bot 的 _is_wda_rule 同一判据)。
+# 回填它的话, 开着 WDA 升级一次, 名单里就多出几十个用户没指定过的域名, 关掉 WDA 也不会消失。
+# 用户自己另外点名的同一个域名在别的规则里, 照常回填。
+try:
+    wda = {l.strip()[7:] for l in open(ul, encoding="utf-8") if l.strip().startswith("domain:")}
+except (OSError, ValueError):
+    wda = set()
+
+def is_wda(r):
+    ds = r.get("domain_suffix")
+    return bool(wda) and r.get("outbound") == "jp" and isinstance(ds, list) and len(ds) == len(wda) and set(ds) == wda
 
 # 先保证劫持表文件存在, 再改 config —— mosdns 对 domain_set 文件是**强依赖**(缺文件直接
 # FATAL 起不来), 顺序反了万一中途失败就把 mosdns 干趴了。
@@ -6080,7 +6093,7 @@ doms = set()
 try:
     c = json.load(open(sb, encoding="utf-8"))
     for r in c.get("route", {}).get("rules", []):
-        if "outbound" in r and not r.get("rule_set"):
+        if "outbound" in r and not r.get("rule_set") and not is_wda(r):
             doms |= set(r.get("domain_suffix") or []) | set(r.get("domain") or [])
 except Exception:
     pass

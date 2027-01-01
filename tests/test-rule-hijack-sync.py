@@ -159,6 +159,67 @@ def main():
     assert "migrate_custom_hijack" in pdg[pdg.index("run_all_migrations(){"):], "迁移未接入 run_all_migrations"
     ok("pdg.sh: 老装迁移 migrate_custom_hijack 已接入")
 
+    # ── 升级时的回填: 只收用户点名的域名, 不收 WDA 自动生成的那一批 ──
+    # 开着 WDA 升级一次, 那几十个域名就被写进名单: 里面归国内的(爱奇艺)从直连变成走代理, 关掉 WDA 也不会消失。
+    # 真跑迁移函数, 只把路径指到沙盒。
+    fn = pdg_source.extract("migrate_custom_hijack", pdg)
+    wda = list(bot.WDA_DOMAINS)
+
+    def backfill(rules, unlock, have=()):
+        """→ (名单里的域名, 有没有重启 mosdns, 再跑一遍有没有动)。unlock 为 None = 没有这个文件。"""
+        d = _tf.mkdtemp(prefix="hjmig.")
+        try:
+            os.makedirs(d + "/etc/mosdns/rules"); os.makedirs(d + "/etc/sing-box"); os.makedirs(d + "/bin")
+            put = lambda f, s: open(d + f, "w", encoding="utf-8").write(s)
+            put("/etc/mosdns/config.yaml", tmpl.replace("/etc/mosdns/", d + "/etc/mosdns/"))
+            put("/etc/sing-box/config.json", json.dumps({"route": {"rules": rules}}))
+            put("/etc/mosdns/rules/custom_hijack.txt", "".join("domain:%s\n" % x for x in have))
+            if unlock is not None:
+                put("/etc/mosdns/rules/unlock.txt", bot._unlock_text(unlock).decode())
+            put("/bin/systemctl", '#!/bin/sh\necho "$*" >> "%s/calls"\n' % d); os.chmod(d + "/bin/systemctl", 0o755)
+            sh = "c_g(){ :; }\nc_y(){ echo \"$*\" >&2; }\n" + fn.replace("/etc/mosdns/", d + "/etc/mosdns/") \
+                .replace("/etc/sing-box/", d + "/etc/sing-box/") + "\nmigrate_custom_hijack\n"
+            env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"])
+            seen = []
+            for _ in (1, 2):
+                r = subprocess.run(["bash", "-c", sh], capture_output=True, text=True, env=env)
+                assert r.returncode == 0 and not r.stderr, (r.returncode, r.stderr[:300])
+                txt = open(d + "/etc/mosdns/rules/custom_hijack.txt", encoding="utf-8").read()
+                n = len(open(d + "/calls").readlines()) if os.path.exists(d + "/calls") else 0
+                seen.append((txt, n))
+            names = [x[7:] for x in seen[0][0].splitlines() if x.startswith("domain:")]
+            assert len(names) == len(set(names)), names
+            return set(names), seen[0][1] > 0, seen[0] != seen[1]
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+
+    auto = {"domain_suffix": wda, "outbound": "jp"}
+    pin = {"domain_suffix": ["ip.skk.moe", "netflix.com"], "outbound": "hk"}
+    assert "netflix.com" in wda and "iqiyi.com" in wda and bot._unlock_text(wda).count(b"domain:") == len(wda)
+    got = backfill([auto], wda, have=["ip.skk.moe"])
+    assert got == ({"ip.skk.moe"}, False, False), got
+    ok("回填: 只开着 WDA → 名单原样, 不重启 mosdns")
+    got = backfill([pin, auto], wda)
+    assert got == ({"ip.skk.moe", "netflix.com"}, True, False), got
+    ok("回填: 用户自己也点名过的 WDA 域名照收, 其余 WDA 域名不收; 再跑一遍不动")
+    got = backfill([{"domain": ["a.example"], "domain_suffix": ["b.example"], "outbound": "jp"}, auto], wda)
+    assert got == ({"a.example", "b.example"}, True, False), got
+    ok("回填: 用户点名到同一个出口(jp)的规则照收")
+    old = ["old-only.example"] + wda[3:]
+    got = backfill([{"domain_suffix": list(reversed(old)), "outbound": "jp"}], old)
+    assert got == (set(), False, False), got
+    ok("回填: 上一版的 WDA 清单(和现在这版不同, 顺序也不同)也认得出")
+    got = backfill([{"domain_suffix": wda + ["mine.example"], "outbound": "jp"}], wda)
+    assert got == (set(wda) | {"mine.example"}, True, False), got
+    ok("回填: 和解锁清单对不上的规则当成用户的, 一个不漏")
+    got = backfill([{"domain_suffix": wda, "outbound": "hk"}], wda)
+    assert got == (set(wda), True, False), got
+    ok("回填: 出口不是 jp 的同一批域名是用户点名的, 照收")
+    for u in ([], None):
+        got = backfill([{"domain_suffix": ["only.example"], "outbound": "jp"}, {"outbound": "jp", "domain_suffix": [], "domain": ["exact.example"]}], u)
+        assert got == ({"only.example", "exact.example"}, True, False), (u, got)
+    ok("回填: 没开 WDA(清单空着或没有这个文件)时和以前一样")
+
     # ── 备份/恢复要带上这个文件 ──
     # BACKUP_FILES/RESTORE_MAP 在 import 时按真实常量构建, 故按路径子串断言(测试改的是模块属性)
     assert any("custom_hijack" in x for x in bot.BACKUP_FILES), "备份未含用户劫持表"
