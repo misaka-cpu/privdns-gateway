@@ -16,6 +16,7 @@ custom_direct.txt, 所以"设直连"一直是好的 —— 正是这个不对称
 import importlib.util
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -165,30 +166,35 @@ def main():
     fn = pdg_source.extract("migrate_custom_hijack", pdg)
     wda = list(bot.WDA_DOMAINS)
 
-    def backfill(rules, unlock, have=()):
-        """→ (名单里的域名, 有没有重启 mosdns, 再跑一遍有没有动)。unlock 为 None = 没有这个文件。"""
+    raw = {}            # 最近一次回填之后的名单原文 / 提示 / 重启次数, 给下面几格细看
+
+    def backfill(rules, unlock, have=(), repo=ROOT):
+        """→ (名单里的域名, 有没有重启 mosdns, 再跑一遍有没有动)。unlock 为 None = 没有这个文件;
+        rules 给字符串 = config.json 就写这几个字, None = 没有这个文件; have 给字符串 = 名单原文。"""
         d = _tf.mkdtemp(prefix="hjmig.")
         try:
             os.makedirs(d + "/etc/mosdns/rules"); os.makedirs(d + "/etc/sing-box"); os.makedirs(d + "/bin")
             put = lambda f, s: open(d + f, "w", encoding="utf-8").write(s)
             put("/etc/mosdns/config.yaml", tmpl.replace("/etc/mosdns/", d + "/etc/mosdns/"))
-            put("/etc/sing-box/config.json", json.dumps({"route": {"rules": rules}}))
-            put("/etc/mosdns/rules/custom_hijack.txt", "".join("domain:%s\n" % x for x in have))
+            if rules is not None:
+                put("/etc/sing-box/config.json", rules if isinstance(rules, str) else json.dumps({"route": {"rules": rules}}))
+            put("/etc/mosdns/rules/custom_hijack.txt", have if isinstance(have, str) else "".join("domain:%s\n" % x for x in have))
             if unlock is not None:
                 put("/etc/mosdns/rules/unlock.txt", bot._unlock_text(unlock).decode())
             put("/bin/systemctl", '#!/bin/sh\necho "$*" >> "%s/calls"\n' % d); os.chmod(d + "/bin/systemctl", 0o755)
-            sh = "c_g(){ :; }\nc_y(){ echo \"$*\" >&2; }\n" + fn.replace("/etc/mosdns/", d + "/etc/mosdns/") \
+            sh = "set -u\nREPO_DIR=%s\nc_g(){ echo \"$*\"; }\nc_y(){ echo \"$*\" >&2; }\n" % shlex.quote(str(repo)) + fn.replace("/etc/mosdns/", d + "/etc/mosdns/") \
                 .replace("/etc/sing-box/", d + "/etc/sing-box/") + "\nmigrate_custom_hijack\n"
             env = dict(os.environ, PATH=d + "/bin:" + os.environ["PATH"])
-            seen = []
+            seen = []; raw.clear()
             for _ in (1, 2):
                 r = subprocess.run(["bash", "-c", sh], capture_output=True, text=True, env=env)
                 assert r.returncode == 0 and not r.stderr, (r.returncode, r.stderr[:300])
                 txt = open(d + "/etc/mosdns/rules/custom_hijack.txt", encoding="utf-8").read()
                 n = len(open(d + "/calls").readlines()) if os.path.exists(d + "/calls") else 0
-                seen.append((txt, n))
+                seen.append((txt, n)); raw.setdefault("say", []).append(r.stdout)
             names = [x[7:] for x in seen[0][0].splitlines() if x.startswith("domain:")]
             assert len(names) == len(set(names)), names
+            raw.update(txt=seen[0][0], n=seen[0][1])
             return set(names), seen[0][1] > 0, seen[0] != seen[1]
         finally:
             shutil.rmtree(d, ignore_errors=True)
@@ -219,6 +225,42 @@ def main():
         got = backfill([{"domain_suffix": ["only.example"], "outbound": "jp"}, {"outbound": "jp", "domain_suffix": [], "domain": ["exact.example"]}], u)
         assert got == ({"only.example", "exact.example"}, True, False), (u, got)
     ok("回填: 没开 WDA(清单空着或没有这个文件)时和以前一样")
+
+    # ── 以前升级已经写进去的 WDA 域名: 清掉, 但只清这一批 ──
+    N = len(wda)
+    for title, rules, u in (("开着 WDA", [pin, auto], wda), ("关掉 WDA 之后", [pin], []), ("没有解锁清单这个文件", [pin], None)):
+        got = backfill(rules, u, have=wda + ["ip.skk.moe"])
+        assert got == ({"ip.skk.moe", "netflix.com"}, True, False), (title, got)
+        assert raw["n"] == 1 and "清掉 %d 个 WDA 域名" % (N - 1) in raw["say"][0] and "回填" not in raw["say"][0] and not raw["say"][1], (title, raw)
+    ok("清理: 开着 / 关掉 WDA 都清得掉; 用户自己点名过的留着; 只重启一次, 说清几个, 再跑一遍不动")
+    got = backfill([{"domain_suffix": old, "outbound": "jp"}], old, have=old)
+    assert got == (set(), True, False), got
+    ok("清理: 名单是上一版的 WDA 清单写进去的, 也认得出")
+    got = backfill([], [], have=wda)
+    assert got == (set(), True, False) and raw["txt"] == "", (got, raw)
+    ok("清理: 名单里只有这一批时清空(文件留着, mosdns 要它)")
+    body = "# 我的注释\n\nfull:netflix.com\n  domain:foo.netflix.com\ndomain:keep.example\nkeyword:youtube\n"
+    got = backfill([], [], have=body.replace("domain:keep", "domain:netflix.com\ndomain:keep") + "domain:openai.com\n")
+    assert raw["txt"] == body and raw["n"] == 1 and got[2] is False, raw
+    ok("清理: 注释、空行、别的写法、子域名都原样留着, 一个字节不多不少")
+    for title, rules in (("读不懂", "{坏的"), ("没有这个文件", None), ("少了规则那一段", '{"route": {}}'),
+                         ("有一条规则不成样子", json.dumps({"route": {"rules": [pin, "?"]}})),
+                         ("域名那一栏不是列表也不是字", json.dumps({"route": {"rules": [{"outbound": "hk", "domain": 5}]}}))):
+        got = backfill(rules, [], have=wda + ["ip.skk.moe"])
+        assert set(wda) <= got[0] and "清掉" not in raw["say"][0] and got[2] is False, (title, got, raw)
+    got = backfill([{"domain_suffix": "netflix.com", "outbound": "hk"}], [], have=wda)
+    assert got == ({"netflix.com"}, True, False), got
+    ok("清理: 手写的规则里单个域名没套方括号, 也认得是用户点名的")
+    ok("清理: 规则读不全就分不清是谁加的, 一个都不删, 也不重启")
+    got = backfill([pin], [], have=wda + ["ip.skk.moe"], repo="/nonexistent")
+    assert got == (set(wda) | {"ip.skk.moe"}, False, False), got
+    ok("清理: 关掉 WDA 又读不到程序自带的清单 → 不猜, 不动")
+    got = backfill([{"domain_suffix": wda + ["mine.example"], "outbound": "jp"}], wda, have=wda)
+    assert got == (set(wda) | {"mine.example"}, True, False), got
+    ok("清理: 和解锁清单对不上的规则当成用户的, 名单一个不删")
+    got = backfill([{"domain": ["youtube.com"], "outbound": "hk"}, {"domain_suffix": ["new.example"], "outbound": "hk"}], [], have=wda)
+    assert got == ({"youtube.com", "new.example"}, True, False) and raw["n"] == 1 and "回填" in raw["say"][0] and "清掉 %d 个" % (N - 1) in raw["say"][0], (got, raw)
+    ok("清理: 同一次里又清又补, 两句都说, mosdns 仍只重启一次")
 
     # ── 备份/恢复要带上这个文件 ──
     # BACKUP_FILES/RESTORE_MAP 在 import 时按真实常量构建, 故按路径子串断言(测试改的是模块属性)

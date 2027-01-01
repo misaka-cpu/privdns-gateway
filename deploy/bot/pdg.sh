@@ -6067,12 +6067,12 @@ PY
 # 回填已有的显式出口域名 → 有改动才重启 mosdns。幂等。
 migrate_custom_hijack(){
   local mc=/etc/mosdns/config.yaml hj=/etc/mosdns/rules/custom_hijack.txt sb=/etc/sing-box/config.json out
-  local ul=/etc/mosdns/rules/unlock.txt
+  local ul=/etc/mosdns/rules/unlock.txt gone=0
   [[ -f "$mc" ]] || return 0
   install -d -m755 /etc/mosdns/rules 2>/dev/null || true
-  if ! out=$(python3 - "$mc" "$sb" "$hj" "$ul" <<'MIGPY'
-import json, os, re, sys
-mc, sb, hj, ul = sys.argv[1:5]
+  if ! out=$(python3 - "$mc" "$sb" "$hj" "$ul" "${REPO_DIR:-}/deploy/bot/pdg-bot.py" <<'MIGPY'
+import ast, json, os, re, sys
+mc, sb, hj, ul, botpy = sys.argv[1:6]
 changed = False
 
 # WDA 那条规则不是用户点名的: 内容与 unlock.txt 完全相同的那条 jp 规则(与 pdg-bot 的 _is_wda_rule 同一判据)。
@@ -6089,14 +6089,35 @@ def is_wda(r):
 
 # 先保证劫持表文件存在, 再改 config —— mosdns 对 domain_set 文件是**强依赖**(缺文件直接
 # FATAL 起不来), 顺序反了万一中途失败就把 mosdns 干趴了。
-doms = set()
+doms, known = set(), False
+def names(v):
+    return {v} if isinstance(v, str) else set(v or [])      # 手写的配置里单个域名可以不套方括号
 try:
     c = json.load(open(sb, encoding="utf-8"))
-    for r in c.get("route", {}).get("rules", []):
-        if "outbound" in r and not r.get("rule_set") and not is_wda(r):
-            doms |= set(r.get("domain_suffix") or []) | set(r.get("domain") or [])
+    for r in c["route"]["rules"]:
+        if r.get("outbound") is not None and not r.get("rule_set") and not is_wda(r):
+            doms |= names(r.get("domain_suffix")) | names(r.get("domain"))
+    known = True
 except Exception:
     pass
+
+# v1.15.0 之前开着 WDA 升级过的机器, 名单里已经混进了那批域名, 关掉 WDA 也还在。在这里清掉, 条件缺一不可:
+# 域名在 WDA 清单里(现用的那份, 或程序自带的那份 —— 关掉 WDA 之后现用的是空的), 而且没有任何一条用户自己的
+# 规则点名它。规则读不全(known 为假)就分不清是谁加的, 一个都不删。只删整行相同的, 手写的其它行原样留着。
+gone = set()
+if known and os.path.exists(hj):
+    auto = set(wda)
+    try:
+        for n in ast.parse(open(botpy, encoding="utf-8").read()).body:
+            if isinstance(n, ast.Assign) and [getattr(t, "id", "") for t in n.targets] == ["WDA_DOMAINS"]:
+                auto |= set(ast.literal_eval(n.value))
+    except (OSError, ValueError, SyntaxError):
+        pass
+    lines = open(hj, encoding="utf-8").read().splitlines(True)
+    gone = {l.strip()[7:] for l in lines if l.strip().startswith("domain:")} & (auto - doms)
+    if gone:
+        with open(hj, "w", encoding="utf-8") as f:
+            f.writelines(l for l in lines if l.strip() not in {"domain:" + d for d in gone})
 cur = set()
 if os.path.exists(hj):
     cur = {l.strip().replace("domain:", "") for l in open(hj, encoding="utf-8")
@@ -6115,15 +6136,16 @@ if hj not in s:                      # 按实际路径判幂等, 不靠硬编码
     s = s[:m.end(2)] + ',"' + hj + '"' + s[m.end(2):]
     open(mc, "w", encoding="utf-8").write(s)
     changed = True
-print("changed" if changed else "nochange")
+print("changed" if changed else "nochange", len(gone))
 MIGPY
   ); then
     c_y "  mosdns 配置里没有可识别的 hijack_set(自定义形态), 用户劫持表未并入; 劫持表本身已就绪。"; return 0
   fi
-  if [[ "$out" == changed ]]; then
-    systemctl restart mosdns 2>/dev/null || true
-    c_g "  已建用户劫持表并回填显式出口域名(修: 指到出口的域名此前不被 mosdns 劫持)。"
-  fi
+  read -r out gone <<<"$out"
+  [[ "$out" == changed || "$gone" != 0 ]] && { systemctl restart mosdns 2>/dev/null || true; }
+  [[ "$out" == changed ]] && c_g "  已建用户劫持表并回填显式出口域名(修: 指到出口的域名此前不被 mosdns 劫持)。"
+  [[ "$gone" != 0 ]] && c_g "  已从「指定了出口」的名单里清掉 $gone 个 WDA 域名(以前升级时误写进去的, 你自己加的没动)。"
+  return 0
 }
 
 # 把已有机器的 mosdns 劫持形态归一到"与 PDG_HIJACK_MODE 一致"。两类机器都要修:
