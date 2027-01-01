@@ -155,6 +155,8 @@ for f in ["install.sh", os.path.join("deploy", "bot", "pdg.sh")] + _parts:
         producers.append(f)
 (ok if producers else bad)(
     "有人生产 /etc/privdns-gateway/dotwitness.env(实得 %s)" % (", ".join(producers) or "无"))
+# 只问"有没有人生产"不够: 迁移那份也算数, 安装脚本漏写了就看不出来, 而全新安装只走安装脚本。
+(ok if "install.sh" in producers else bad)("全新安装由 install.sh 自己写出 dotwitness.env")
 unit = open(os.path.join(ROOT, "deploy", "bot", "pdg-dotwitness.service")).read()
 (ok if "dotwitness.env" in unit else bad)("unit 消费 dotwitness.env")
 

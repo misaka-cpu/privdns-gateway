@@ -93,7 +93,8 @@ MUTATIONS = [
        '            return _safe_fetch(loc, max_bytes, resolve, connect, ssl_context)', 1)],
      "跟随了"),
     ("② 放行明文 http://", MOD,
-     [('    if p.scheme != "https":', '    if p.scheme not in ("https", "http"):', 1)],
+     [('    if p.scheme != "https":\n        return ', '    if p.scheme not in ("https", "http"):\n        return ', 1),
+      ('    if p.scheme != "https":\n        raise ', '    if p.scheme not in ("https", "http"):\n        raise ', 1)],
      "被接受了"),
     ("③ 摘掉非公网地址拒绝", MOD,
      [("    bad = [a for a in addrs if not _is_public_addr(a)]",
@@ -143,10 +144,8 @@ MUTATIONS = [
        '                                 p(base, "adblock_allow.txt", USER_ALLOW)), False),', 1)],
      "allow"),
     ("⑫ 把第三方 _DOMAIN_RE 也放宽到单 label", MOD,
-     [('_DOMAIN_RE = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"\n'
-       '                        r"(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)+$")',
-       '_DOMAIN_RE = re.compile(r"^(?=.{1,253}$)[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?"\n'
-       '                        r"(\\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*$")', 1)],
+     [('                        r"(\\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)+$")',
+       '                        r"(\\.[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?)*$")', 1)],
      "第三方源"),
     ("⑧ 只加一行无关注释(反向对照)", MOD,
      [("def validate_domain(", "# (负控的空转对照, 不改变任何行为)\ndef validate_domain(", 1)],

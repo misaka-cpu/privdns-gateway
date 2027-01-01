@@ -28,8 +28,9 @@ import tmpguard          # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 MOD = "deploy/bot/adblock.py"
 PDG = "deploy/bot/pdg.sh"
+PART = "lib/pdg/adblock.sh"   # pdg.sh 拆出去的 adblock 段; 锚点落在段里的改坏器打在这里
 CHK = "deploy/bot/checks.py"
-TOUCHED = [ROOT / MOD, ROOT / PDG, ROOT / CHK]
+TOUCHED = [ROOT / MOD, ROOT / PDG, ROOT / PART, ROOT / CHK]
 
 PASS, FAIL = [0], [0]
 
@@ -80,7 +81,7 @@ GATE = '''      if [[ "$_cok" != 1 ]]; then
         c_y "❌ 基础设施保护列表不完整 —— **去广告没有被启用**。"'''
 
 MUTATIONS = [
-    ("① 闭包不完整改成 warn 后继续", PDG,
+    ("① 闭包不完整改成 warn 后继续", PART,
      [(GATE, '''      if false; then
         c_y "⚠️ 基础设施保护列表不完整(仅提示, 继续启用)。"''', 1)],
      "无法枚举却启用成功"),
@@ -90,7 +91,7 @@ MUTATIONS = [
       ('    if prov is None:\n        return {"complete": True, "provider": None',
        '    if prov is None or not PROVIDER_API_HOSTS.get(prov):\n        return {"complete": True, "provider": None', 1)],
      "无法枚举"),
-    ("③ enable 失败后仍写启用位", PDG,
+    ("③ enable 失败后仍写启用位", PART,
      [('        c_y "   注意: 自己往 allow 里加一条**不算**产品已经认全了该 provider 的 API 域名。"\n        return 1',
        '        c_y "   注意: 自己往 allow 里加一条**不算**产品已经认全了该 provider 的 API 域名。"\n'
        '        _profile_set PDG_ADBLOCK_ENABLED 1\n        return 1', 1)],
@@ -112,7 +113,7 @@ try:
     for sub in ("tests", "deploy", "lib"):
         shutil.copytree(ROOT / sub, Path(wd) / sub, dirs_exist_ok=True,
                         symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))
-    pristine = {rel: (Path(wd) / rel).read_text(encoding="utf-8") for rel in (MOD, PDG, CHK)}
+    pristine = {rel: (Path(wd) / rel).read_text(encoding="utf-8") for rel in (MOD, PDG, PART, CHK)}
 
     base = run_suites(wd)
     if base:

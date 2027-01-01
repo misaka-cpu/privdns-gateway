@@ -107,8 +107,8 @@ MUTATIONS = [
     #    前两版负控分别摘掉一道、两道, **都是 0 条转红** —— 负控如实告诉我那些不是承重位。
     #    要证明的是性质本身有守卫, 所以直接把 parse_source 改成"来者不拒"。
     ("⑤ parse_source 来者不拒(HTML/IP/ABP 全放行)", MOD,
-     [("    if not text or not text.strip():\n        return []",
-       "    if not text or not text.strip():\n        return []\n    return normalize(text.split())", 1)],
+     [('    if not text or not text.strip():\n        return ([], 0, "空内容")\n',
+       '    if not text or not text.strip():\n        return ([], 0, "空内容")\n    return (normalize(text.split()), 0, "")\n', 1)],
      "接受了"),
     ("⑥ 更新失败切成空表", MOD,
      [('    return {"ok": False, "reason": "ADBLOCK_UPDATE_FAILED",\n'
