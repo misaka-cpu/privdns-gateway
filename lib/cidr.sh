@@ -27,7 +27,7 @@ pdg_cidr_valid(){
 pdg_detect_cidr_race(){
   local dur="${1:-90}" sip="${2:-本机公网IP}"
   local here; here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  local script="$here/detect-internal-range.sh" tmp typed="" det="" pid
+  local script="$here/detect-internal-range.sh" tmp typed="" got="" det="" pid
   tmp="$(mktemp)" || return 1
 
   # 没有可用终端 → 无从手输, 纯抓包(非交互装机/CI 走这条)
@@ -43,12 +43,17 @@ pdg_detect_cidr_race(){
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     # -t 1: 每秒回来看一眼抓包结束没有, 从而两条路谁先到都能立刻响应
+    # 到点时 read 可能已经读进来半截(回车正好撞上这一秒): 那半截已经离开终端缓冲, 只剩在变量里。
+    # 不接回去的话 172.22.0.0/16 会变成 72.22.0.0/16 —— 仍是合法网段, 后面没有哪一关拦得住。
     if IFS= read -r -t 1 typed < /dev/tty; then
+      typed="$got$typed"
       typed="${typed//[[:space:]]/}"
       if [[ -n "$typed" ]]; then
         kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null
         rm -f "$tmp"; printf '%s\n' "$typed"; return 0
       fi
+    else
+      got+="$typed"
     fi
   done
   wait "$pid" 2>/dev/null

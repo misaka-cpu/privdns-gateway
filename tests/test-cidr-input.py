@@ -77,8 +77,9 @@ def fake_tcpdump(delay):
     os.chmod(p, 0o755)
 
 
-def run_pty(script, feed_after=None, feed=b"", limit=90):
-    """在真 pty 里跑 script; feed_after 秒后喂 feed。返回 (输出, 耗时)。"""
+def run_pty(script, feed_after=None, feed=b"", limit=90, then=()):
+    """在真 pty 里跑 script; feed_after 秒后喂 feed, 再按 then=[(秒, 内容)…] 接着喂。返回 (输出, 耗时)。"""
+    later = list(then)
     t0 = time.time()
     pid, fd = pty.fork()
     if pid == 0:
@@ -98,6 +99,8 @@ def run_pty(script, feed_after=None, feed=b"", limit=90):
         if feed_after is not None and not sent and time.time() - t0 >= feed_after:
             os.write(fd, feed)
             sent = True
+        while sent and later and time.time() - t0 >= later[0][0]:
+            os.write(fd, later.pop(0)[1])
         wp, _st = os.waitpid(pid, os.WNOHANG)
         if wp:
             time.sleep(0.2)
@@ -144,6 +147,21 @@ def main():
         bad(f"手输已给出却仍在等抓包({el:.0f}s)")
     ok(f"手输先到 → 立即采用并掐掉抓包({el:.1f}s, 未干等 60s)")
 
+    # ── 输入跨过每秒一次的到点: 前半截不能丢 ──
+    # 平时整行回车才交给程序, 要正好撞上到点那一下才会拆开, 碰不碰得上看运气。这里把终端设成逐字交付,
+    # 让前半截稳稳地先被读走, 隔过两次到点再给后半截。丢了开头仍是合法网段(72.22.0.0/16), 没有哪一关会拦。
+    raw = race.replace("r=$(", "stty -icanon </dev/tty; r=$(", 1)
+    for a, b in ((b"1", b"72.22.0.0/16\n"), (b"172.22.", b"0.0/16\n"), (b"172.22.0.0/16", b"\n")):
+        out, el = run_pty(raw % 60, feed_after=1.5, feed=a, then=[(4, b)])
+        if "RESULT=[172.22.0.0/16]" not in out:
+            bad(f"输入被到点拆开后丢了字: {a!r} + {b!r} → {out[-120:]!r}")
+        if el > 20:
+            bad(f"拆开的输入没有马上采纳({el:.0f}s)")
+    out, _el = run_pty(raw % 60, feed_after=1.5, feed=b"  \n", then=[(3.5, b"10."), (6, b"0.0.0/8\n")])
+    if "RESULT=[10.0.0.0/8]" not in out:
+        bad(f"空行之后再输, 结果不对: {out[-120:]!r}")
+    ok("输入跨过每秒一次的到点: 前半截接得回来(三种拆法; 前面多按一次回车也一样)")
+
     # ── ② 抓包期间就得提示"现在能直接输" ──
     if "现在就能直接输入" not in out:
         bad("抓包期间没有提示可以手输")
@@ -168,6 +186,10 @@ def main():
     if "NEXT=[]" not in out:
         bad(f"半截输入漏进了下一个提问: {out[-300:]}")
     ok("抓包先到时清掉半截输入(不会漏进平台/token 提问当答案)")
+    out, _el = run_pty(leak.replace("r=$(", "stty -icanon </dev/tty; r=$(", 1), feed_after=0.5, feed=b"10.9")
+    if "RESULT=[172.22.0.0/16]" not in out or "NEXT=[]" not in out:
+        bad(f"半截已被读走、抓包先到: {out[-300:]}")
+    ok("半截已经读进来、抓包先到: 用抓到的, 半截不掺进结果")
 
     # ── 无终端(非交互/CI): 退化成纯抓包, 不因 /dev/tty 不可用而崩 ──
     fake_tcpdump(2)
