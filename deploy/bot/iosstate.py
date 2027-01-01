@@ -21,6 +21,7 @@ MDM, 服务器没有任何渠道能知道这件事。所以这里记录的一律
 
 文件位置与备份语义见 docs/ios-profile-lifecycle.md。
 """
+import calendar
 import errno
 import hashlib
 import json
@@ -1727,6 +1728,17 @@ def plan_summary(plan):
     return "iOS 描述文件(" + " + ".join(parts) + ")"
 
 
+def bj(stamp):
+    """给人看的时刻一律写成北京时间(服务器多半是 UTC)。收 2027-01-01T02:29:24Z 或 epoch 秒; 认不得就原样显示, 不猜。
+
+    与 checks.bj 是同一份写法; 本模块在命令行里单独跑, 不为一个时间去载整个自检模块。"""
+    try:
+        t = calendar.timegm(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")) if isinstance(stamp, str) else float(stamp)
+        return "北京时间 " + time.strftime("%Y-%m-%d %H:%M", time.gmtime(t + 8 * 3600))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return str(stamp)
+
+
 def status_lines(meta, inputs=None, art_root=None):
     """状态展示的**唯一**文案来源(Bot 与 CLI 共用措辞)。
 
@@ -1737,8 +1749,8 @@ def status_lines(meta, inputs=None, art_root=None):
     if not meta or not meta.get("current"):
         return ["尚未生成描述文件。"]
     cur = meta["current"]
-    out.append("当前版本: 第 %d 版(生成于 %s)" % (cur["revision"], cur["generated_at"]))
-    out.append("上次发送: %s" % (cur.get("sent_at") or "尚未通过本机发送过"))
+    out.append("当前版本: 第 %d 版，%s 生成" % (cur["revision"], bj(cur["generated_at"])))
+    out.append("上次发送: %s" % (bj(cur["sent_at"]) if cur.get("sent_at") else "尚未通过本机发送过"))
     out.append("DoT 主机名: %s" % cur["inputs"]["dot_host"])
     out.append("网关地址: %s" % ", ".join(cur["inputs"]["server_addresses"]))
     if cur["inputs"].get("ssids"):

@@ -220,6 +220,15 @@ _adblock_status_line(){
   printf '已启用(第三方表 %s 条 / 自定义 %s 条)' "$lst" "$usr"
 }
 
+# 第三方表是什么时候更新的, 给人看: 一律写成北京时间(服务器多半是 UTC)。没记录就说没有, 认不得的写法原样显示, 不猜。
+_adb_when(){
+  python3 -c 'import calendar,json,sys,time
+try: u = str(json.load(open(sys.argv[1] + "/meta.json")).get("updated") or "")
+except Exception: u = ""
+try: print("北京时间 " + time.strftime("%Y-%m-%d %H:%M", time.gmtime(calendar.timegm(time.strptime(u, "%Y-%m-%dT%H:%M:%SZ")) + 8 * 3600)) + " 更新")
+except ValueError: print("更新于 " + u if u else "没有更新记录")' "$ADB_STATE_DIR" 2>/dev/null
+}
+
 _adblock_status(){
   local state count updated
   # 与 status-line 走**同一个**读取器。两处各读各的话, 迟早会一个说开着一个说关着,
@@ -231,15 +240,13 @@ _adblock_status(){
   count="$(python3 -c 'import json,sys
 try: print(json.load(open(sys.argv[1] + "/meta.json")).get("count",0))
 except Exception: print(0)' "$ADB_STATE_DIR" 2>/dev/null)"
-  updated="$(python3 -c 'import json,sys
-try: print(json.load(open(sys.argv[1] + "/meta.json")).get("updated","(无)"))
-except Exception: print("(无)")' "$ADB_STATE_DIR" 2>/dev/null)"
+  updated="$(_adb_when)"
   case "$state" in
     enabled)  echo "  启用意图: 已启用";;
     disabled) echo "  启用意图: 未启用";;
     *)        c_y "  启用意图: 状态未知(启用位读不到: 文件缺失或不可读)—— 请运行 sudo pdg doctor";;
   esac
-  echo "  第三方表: $count 条, 更新于 $updated"
+  echo "  第三方表: $count 条, $updated"
   echo "  用户 allow: $(_adb_count_rules "$ADB_USER_ALLOW") 条   用户 block: $(_adb_count_rules "$ADB_USER_BLOCK") 条"
   echo "  生效中的表: block $(_adb_count_rules "$ADB_STATE_DIR/effective_block.txt") 条 / list $(_adb_count_rules "$ADB_STATE_DIR/effective_list.txt") 条"
   local note; note="$(cat "$ADB_STATE_DIR/infra.note" 2>/dev/null)"
@@ -633,8 +640,8 @@ print("  命中层级  : %s" % (r.get("layer") or "无命中"))
 print("  命中规则  : %s" % (r.get("rule") or "-"))' "$raw" "$d"
       local meta; meta="$(cat "$ADB_STATE_DIR/meta.json" 2>/dev/null)"
       echo "  表版本    : $(python3 -c 'import json,sys
-try: d=json.loads(sys.argv[1] or "{}"); print("%s 条, 更新于 %s, 来源 %s" % (d.get("count","?"), d.get("updated","?"), d.get("source","?")))
-except Exception: print("(读不到元数据)")' "$meta" 2>/dev/null)"
+try: d=json.loads(sys.argv[1] or "{}"); print("%s 条, %s, 来源 %s" % (d.get("count","?"), sys.argv[2], d.get("source","?")))
+except Exception: print("(读不到元数据)")' "$meta" "$(_adb_when)" 2>/dev/null)"
       echo "  使用 LKG  : $([[ -s "$ADB_STATE_DIR/list.lkg" ]] && echo 是 || echo 否)";;
     *)
       echo "用法: pdg adblock <status|status-line|enable|disable|update|check <域名>|source <list|add|del|reset>|rule-add <域名>|rule-del <域名>>";;

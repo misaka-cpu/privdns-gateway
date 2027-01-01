@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """PrivDNS Gateway 只读检查库。doctor.py 跑全部, healthcheck.py 跑子集。
 每个 check() 返回 (level, label, detail), level ∈ 'ok'|'warn'|'fail'|'info'。只读, 不改任何东西。"""
-import datetime, os, re, json, hashlib, ipaddress, platform, socket, ssl, subprocess, sys, threading, time, urllib.request, urllib.error
+import calendar, datetime, os, re, json, hashlib, ipaddress, platform, socket, ssl, subprocess, sys, threading, time, urllib.request, urllib.error
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import nftscan  # noqa: E402  与迁移前置门共用的 input 链冲突判据(单一来源)
@@ -1316,9 +1316,9 @@ def check_adblock():
     if stale is None:
         return ("warn", name, "已启用（自定义 %d 条，规则表 %d 条），无法读取规则表的更新时间，无法判断是否过期。" % (eff_b, eff_l))
     if stale:
-        return ("warn", name, "已启用（自定义 %d 条，规则表 %d 条），规则表更新于 %s，已过期。请运行 "
-                              "sudo pdg adblock update。" % (eff_b, eff_l, meta.get("updated", "?")))
-    msg = "已启用: 自定义 %d 条，规则表 %d 条，更新于 %s" % (eff_b, eff_l, meta.get("updated", "?"))
+        return ("warn", name, "已启用（自定义 %d 条，规则表 %d 条），规则表更新于%s，已过期。请运行 "
+                              "sudo pdg adblock update。" % (eff_b, eff_l, bj(meta.get("updated", "?"))))
+    msg = "已启用: 自定义 %d 条，规则表 %d 条，更新于%s" % (eff_b, eff_l, bj(meta.get("updated", "?")))
     if note:
         return ("warn", name, msg + "。⚠️ 以下服务的域名可能被误拦: %s" % note)
     return ("ok", name, msg)
@@ -2159,7 +2159,7 @@ def check_rulesets():
         # 没有确定性失败, 但字段缺了 —— 读不出条数, 与读不到管理面同级: 无结论。
         return ("warn", name, "共 %d 个，无法读取以下规则集的规则数量，无法判断是否已加载: %s" % (len(meta), "、".join(incomplete[:6])))
     return ("ok", name, "共 %d 个，均已加载，合计 %d 条规则%s。"
-                        % (len(meta), total, ("；最早更新于 " + oldest[:19]) if oldest else ""))
+                        % (len(meta), total, ("；最早更新于" + bj(_epoch(oldest))) if oldest else ""))
 
 
 # ── 分流优先级: 自动生成的规则不许静默压过用户点名的域名规则 ──────────────────
@@ -2512,6 +2512,27 @@ def check_rescue_firewall():
             % (bind, NFT_CONF, port))
 
 
+def bj(stamp):
+    """给人看的时刻一律写成北京时间(服务器多半是 UTC)。收 2027-01-01T02:29:24Z 或 epoch 秒; 认不得就原样显示, 不猜。"""
+    try:
+        t = calendar.timegm(time.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ")) if isinstance(stamp, str) else float(stamp)
+        return "北京时间 " + time.strftime("%Y-%m-%d %H:%M", time.gmtime(t + 8 * 3600))
+    except (TypeError, ValueError, OverflowError, OSError):
+        return str(stamp)
+
+
+TX_DONE = {"COMMITTED": "已完成", "ROLLED_BACK": "未成功，已恢复原状", "ABORTED": "已取消"}
+
+
+def _epoch(stamp):
+    """内核接口给的时刻(2027-01-01T01:14:28.123456789+08:00: 带小数秒, 时区跟着服务器走)→ epoch 秒; 认不得就原样还回去。"""
+    m = re.match(r"^(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(?:\.\d+)?(Z|[+-]\d\d:\d\d)$", stamp)
+    try:
+        return datetime.datetime.fromisoformat(m[1] + m[2].replace("Z", "+00:00")).timestamp() if m else stamp
+    except (ValueError, OverflowError):
+        return stamp
+
+
 def check_transactions():
     """未完成的配置事务 —— pdgtx.NEEDS_RECOVERY 的四个状态全算:
     APPLYING / OBSERVING / ROLLING_BACK / ROLLBACK_FAILED。
@@ -2545,9 +2566,10 @@ def check_transactions():
             return ("warn", "配置事务", note)
     if not pend:
         recent = pdgtx.list_tx(limit=1)
-        note = ("最近一次: %s %s" % (recent[0].get("op"), recent[0].get("state"))) if recent \
-            else "暂无记录"
-        return ("ok", "配置事务", "没有未完成的操作（" + note + "）")
+        if not recent:
+            return ("ok", "配置事务", "没有未完成的操作，暂无记录")
+        return ("ok", "配置事务", "没有未完成的操作，最近一次在%s，%s" % (
+            bj(recent[0].get("ended_at") or recent[0].get("started_at")), TX_DONE.get(recent[0].get("state"), "未执行")))
     worst = "fail" if any(m.get("state") == "ROLLBACK_FAILED" for m in pend) else "warn"
     items = "；".join("%s(%s, %s)" % (m.get("txid"), m.get("op"), m.get("state")) for m in pend[:3])
     return (worst, "配置事务",

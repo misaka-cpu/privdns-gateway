@@ -510,6 +510,10 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-bot-kernel-page.py
 
+      - name: "给人看的时刻一律是北京时间、内部英文不上屏: 自检配置事务 / iOS 描述文件 / 内核状态 / 去广告状态"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: python3 tests/test-human-times.py
+
       - name: "Telegram「📱 手机平台」页: 闭集回调 / 按当前平台出按钮 / 二次确认 / 点确认时再核平台 / 切换走 systemd-run 交给 CLI"
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-bot-platform-page.py

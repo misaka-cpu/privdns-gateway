@@ -3416,6 +3416,7 @@ KRN_BACK = {"inline_keyboard": [[{"text": "⬅️ 返回内核", "callback_data"
                                 [{"text": "⬅️ 返回运维", "callback_data": "nav:ops"}]]}
 KRN_MODE = {"pinned": "跟发布", "upstream": "跟上游"}
 KRN_SRC = {"pin": "指定版本", "upstream": "官方版本", "unknown": "⚠️ 来源未知"}
+KRN_RESULT = {"ok": "成功", "fail": "失败", "error": "未完成", "skip": "跳过"}
 KRN_VERDICT = {"upgrade": "可更换", "same": "已是最新", "below_pin": "低于指定版本, 不换",
                "major": "跨大版本, 不换", "refuse": "不换", "error": "无法获取"}
 
@@ -3432,6 +3433,7 @@ def _kernel_kv(online=True):
 
 
 def kernel_page():
+    import checks
     rc, kv = _kernel_kv(online=True)
     if rc != 0 or "mode" not in kv:
         return "❌ 无法读取内核状态，请在服务器上执行 <code>sudo pdg kernel status</code> 查看。", OPS_BACK
@@ -3444,15 +3446,16 @@ def kernel_page():
                                              KRN_SRC.get(kv.get("source", ""), _esc(kv.get("source", "")))),
              "指定版本: <code>%s</code>" % _esc(kv.get("pin", ""))]
     if kv.get("latest"):
-        # 发布时间只留日期(2026-12-24T13:46:01Z → 2026-12-24)。不是这个写法就原样显示, 不猜。
-        day = re.sub(r"^(\d{4}-\d\d-\d\d)T\d\d:\d\d:\d\dZ$", r"\1", kv.get("latest_published", ""))
+        # 发布时间只留北京时间的日期(2026-12-24T17:46:01Z → 2026-12-25)。不是这个写法就原样显示, 不猜。
+        day = re.sub(r"^北京时间 (\d{4}-\d\d-\d\d) \d\d:\d\d$", r"\1", checks.bj(kv.get("latest_published", "")))
         lines.append("上游最新稳定版: <code>%s</code> (%s) → %s" % (
             _esc(kv["latest"]), _esc(day),
             KRN_VERDICT.get(kv.get("verdict", ""), _esc(kv.get("verdict", "")))))
     else:
         lines.append("上游最新稳定版: 无法获取(%s)" % _esc(kv.get("verdict_why", "")))
     if kv.get("last"):
-        lines.append("上次尝试: %s%s" % (_esc(kv["last"]),
+        at, ver, res = (kv["last"].split(" ") + ["", ""])[:3]
+        lines.append("上次尝试: %s%s" % (_esc("，".join(x for x in (checks.bj(at), ver, KRN_RESULT.get(res, res)) if x)),
                                          (" —— " + _esc(kv["last_why"])) if kv.get("last_why") else ""))
     if kv.get("state_error"):
         lines.append("⚠️ " + _esc(kv["state_error"]))
@@ -4243,8 +4246,8 @@ def _ios_status_text():
     except Exception as e:  # noqa: BLE001
         lv, why = iosstate.REQUIRED, ["读取当前网关配置失败: %s" % e]
     lines = ["📱 <b>iOS 描述文件</b>", "",
-             "当前版本: <b>第 %d 版</b>(生成于 %s)" % (cur["revision"], cur["generated_at"]),
-             "上次发送: %s" % (cur.get("sent_at") or "尚未通过本机发送过"),
+             "当前版本: <b>第 %d 版</b>，%s 生成" % (cur["revision"], _esc(iosstate.bj(cur["generated_at"]))),
+             "上次发送: %s" % (_esc(iosstate.bj(cur["sent_at"])) if cur.get("sent_at") else "尚未通过本机发送过"),
              "DoT: <code>%s</code>" % cur["inputs"]["dot_host"]]
     if ssids:
         lines.append("强制直连 Wi-Fi: %s" % ", ".join(ssids))

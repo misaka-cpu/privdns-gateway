@@ -225,6 +225,7 @@ def record(version, sha, source, archive_digest="", if_exists=False):
 
 
 RESULTS = ("ok", "fail", "error", "skip")
+RESULT_TXT = {"ok": "成功", "fail": "失败", "error": "未完成", "skip": "跳过"}
 
 
 def note(result, version, why=""):
@@ -802,12 +803,15 @@ def status(pin, installed, source, online=False, arch="", kv=False):
              "指定版本: %s" % pin]
     if out.get("state_error"):
         lines.append("⚠️ " + out["state_error"])
+    import checks                                    # --kv 里的时刻与 last 不动, 只改给人看的这几行
     if out.get("last"):
-        lines.append("上次尝试: %s%s" % (out["last"], (" —— " + out["last_why"]) if out.get("last_why") else ""))
+        at, ver, res = (last.get(k, "") for k in ("at", "version", "result"))
+        lines.append("上次尝试: %s%s" % ("，".join(x for x in (checks.bj(at), ver, RESULT_TXT.get(res, res)) if x),
+                                         (" —— " + out["last_why"]) if out.get("last_why") else ""))
     if online:
         if out.get("latest"):
-            lines.append("上游最新稳定版: %s(发布于 %s) → %s" % (
-                out["latest"], out["latest_published"], VERDICT_TXT.get(out["verdict"], out["verdict"])))
+            lines.append("上游最新稳定版: %s(%s 发布) → %s" % (
+                out["latest"], checks.bj(out["latest_published"]), VERDICT_TXT.get(out["verdict"], out["verdict"])))
         else:
             lines.append("上游最新稳定版: 无法获取（%s）" % out.get("verdict_why", ""))
     return "\n".join(lines) + "\n"
