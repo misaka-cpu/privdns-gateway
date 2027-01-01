@@ -86,10 +86,10 @@ pdg-probe81（`:81`，只对内网卡段放行）两个平台都装：iOS 的描
 
 - **跟发布**（默认）：内核就是本项目发布版钉死的那一版，`pdg update` 收敛到它。钉值是人看过、CI 跑过端到端测试的，最稳。
 - **跟上游**：不等项目发版，直接换 MetaCubeX/mihomo 的最新稳定版（`sudo pdg kernel upgrade`，或在 Bot 里点一下）。还可以打开自动（`sudo pdg kernel auto on`），由每日定时任务在上游稳定版发布满 3 天后换上，并发 Telegram 通知；同一版自动换失败过就不再自动重试（下载、网络这类临时失败不算）；没做成的每天会再试，同一版同样的原因只通知一次。
-  - 换核前会核对：必须是稳定版、不低于发布钉值、不跨大版本；下载物必须与上游给的 sha256 摘要一致，并且是本机架构的可执行文件，自报版本也要对得上。
+  - 换核前会核对：必须是稳定版、不低于指定版本（本项目发布时固定的那一版）、不跨大版本；下载物必须与上游给的 sha256 摘要一致，并且是本机架构的可执行文件，自报版本也要对得上。
   - 换上之前，先在一个与外界隔开的临时网络里用新内核模拟手机的代理连接（包括连上却不发数据的连接），过不了就不换；这项检查没做成也不换（比如个别容器型 VPS 建不出隔离网络）。`pdg update` 换钉死版不跑这一项：那一版在发版前已经验过。
   - 换核前后各做一次体检（本机 DNS、各出口延迟测试），换完比换核前差就自动换回旧内核；换核前一项都测不通的话不换（那样验不出新内核好不好）。
-  - 代价要知道：新内核**没经过本项目的端到端测试**，信任锚只剩上游 Release 给的摘要；上游被攻破时，开着自动就会自动装上。`pdg update` 不会把跟上游装上的版本降回钉值。`sudo pdg kernel revert` 改回跟发布（自动一并关闭）并立刻换回钉死版。
+  - 代价要知道：新内核**没经过本项目的端到端测试**，信任锚只剩上游 Release 给的摘要；上游被攻破时，开着自动就会自动装上。`pdg update` 不会把跟上游装上的版本降回指定版本。`sudo pdg kernel revert` 改回跟发布（自动一并关闭）并立刻换回钉死版。
 
 > 早期版本曾支持 sing-box / mihomo 二选一。sing-box 1.13 移除了本网关依赖的 `sniff_override_destination`，导致它无法继续升级到 1.13 及后续版本，因此 **v1.6.0 起已彻底移除 sing-box 运行时**，mihomo 成为唯一内核。旧的 sing-box 机器执行 `sudo pdg update` 时会自动迁移到 mihomo（出口、分流、证书、DoT 全部保留；若有 mihomo 无法转换的出口，更新会中止并回滚，提示先在 Bot 里处理该出口）。
 
@@ -108,13 +108,22 @@ pdg-probe81（`:81`，只对内网卡段放行）两个平台都装：iOS 的描
 
 给 Bot 发 `/start` 进入菜单，常用功能：
 
-- 📤 出口管理：添加、删除、改名、排序出口，设置默认出口，新建/编辑故障切换组。
+- 📤 出口管理：添加、删除、重命名、排序出口，设置默认出口，新建/编辑故障切换组。
   - 可直接粘贴的链接：`ss://`、`vmess://`、`vless://`（含 reality）、`trojan://`、`hysteria2://`、`tuic://`、`anytls://`、`socks5://`、`http://`，以及 Surge 的 `名字 = ss, …` 行。
   - shadowtls、ssh、hysteria（v1）、wireguard（endpoint）等出站不在直接支持之列：它们需要手写数据模型 `/etc/sing-box/config.json`，且 mihomo 未必能转换（渲染失败会被拒绝，不会静默丢弃）。
-- 📑 分流管理：给常用应用（YouTube、Netflix、ChatGPT 等）各选一个出口，或把域名、`.list` / `.txt` 等规则集指到出口；默认其余国际走 VPS 直出。
+- 📑 分流管理：指定哪些网站走哪个出口。没指定的走默认出口，刚装好时是 VPS 直出。
+  - 「📱 按应用选出口」：给 12 个常用应用（YouTube、Netflix、Disney+ / Hulu、Spotify、TikTok、ChatGPT、Claude、Gemini、X、Instagram、Facebook、Discord）各选一个出口。应用的域名清单来自 MetaCubeX，每天自动更新。选完要重新打开 App 才会切换。
+  - 也可以把单个域名，或 `.list` / `.txt` 等规则集指到某个出口。
+  - 几处都指定了的，优先级是：单独添加的域名 › 按应用选的出口 › WDA 解锁 › 规则集 › 默认出口。
+  - 「🔓 解锁测试」：测 ChatGPT、Claude、Gemini、YouTube Premium、Netflix、Disney+、Prime Video、Spotify、TikTok 在当前出口能不能用，点开某一项可以比较各个出口。测的是出口所在的地区，不是你的账号；网站回了看不懂的内容会写「无法判断」，不会当成不支持。
+- 🚦 测出口：看各出口的延迟、是否可用。
+- 📈 流量：经过网关的代理流量（内核重启后清零）和整机的网卡流量。
+  - 「🔌 活跃连接」：列出正在连接的网站和各自的出口，可以断开一条、一个网站或全部。
+  - 「📜 实时日志」：显示 30 秒内新建的连接。
+  - 这两页都是当场问内核，不写进磁盘，10 分钟没人点就把内容收起来。国内网站由手机直连，不经过网关，这里看不到。
 - 🔀 故障切换组：按探测延迟选择出口，并在出口不可用时切换。
-- 📱 客户端：Android 显示私密 DNS 主机名；iOS 显示 iOS 描述文件入口。两个平台都提供「🌐 DoT 自定义域名」和「✈️ Telegram 出口」。
-- 🛠 运维：重启服务、更新规则库、备份/恢复、DNS 上游、TFO、观测面板、内核（跟发布 / 跟上游，见第 6 节）。
+- 📱 客户端：Android 显示私密 DNS 主机名；iOS 显示 iOS 描述文件入口。两个平台都提供「📡 手机链路测试」「🌐 DoT 自定义域名」和「✈️ Telegram 出口」。
+- 🛠 运维：重启服务、更新规则库、备份/恢复、DNS 上游、TFO、观测面板、内核（跟发布 / 跟上游，见第 6 节）、手机平台。
 
 Telegram 出口（Bot 内置 SOCKS5，端口 8445）用于给手机上的 Telegram 单独指定出口，在客户端菜单里配置。
 
@@ -143,11 +152,11 @@ sudo pdg link status                    # 链路诊断：服务器侧准备状�
 sudo pdg link session <start|status|stop>   # 手机协助诊断会话（一次性链接，5 分钟有效）
 sudo pdg ssh-source <status|tailnet|any|confirm>   # SSH 来源限制（收紧为只允许经 Tailscale 登录）
 sudo pdg lan <status|list|add|rm|cert|enable|disable|purge>   # 内网面板（见第 13 节）
-sudo pdg kernel [status [--online]]     # 内核跟随：模式 / 已装版本与来源 / 发布钉值；--online 另查上游最新稳定版
+sudo pdg kernel [status [--online]]     # 内核跟随：模式 / 已装版本与来源 / 指定版本；--online 另查上游最新稳定版
 sudo pdg kernel mode <pinned|upstream>  # 跟发布（默认）/ 跟上游（见第 6 节）
 sudo pdg kernel upgrade [vX.Y.Z]        # 跟上游时：换到上游最新稳定版（或指定版本），体检不过自动换回
 sudo pdg kernel auto <on|off>           # 跟上游时：每日自动检查，上游稳定版发布满 3 天才换
-sudo pdg kernel revert                  # 改回跟发布并换回发布钉值那一版
+sudo pdg kernel revert                  # 改回跟发布并换回指定版本
 sudo pdg uninstall [--purge]            # 卸载（--purge 连配置删）
 ```
 
@@ -566,7 +575,7 @@ allow/block 在 `/etc/mosdns/rules/` 下,和其它规则集一样受 `pdg update
 |---|---|---|
 | DNS | mosdns v5 | 按来源 IP 分支；判断顺序为强制接管集(`force_hijack`，WLOC 退役后常空) → **你指定要走出口的域名** → 国内直连 → 自动海外判断；代理域名 A 记录改写到本机、AAAA / HTTPS 置空；ECS 处理；缓存；DoT（853）；可选 GFWList 劫持模式 |
 | 流量 | mihomo（clash.meta） | nft REDIRECT 入站 + redir 监听 + SNI 嗅探。多出口故障切换；提供 clash_api（观测面板）。改配置前先校验，失败回滚 |
-| 管理 | Telegram Bot（Python 标准库） | 出口、分流、规则集、测速、流量、备份恢复、iOS 描述文件、自定义域名；改配置前先校验，失败回滚 |
+| 管理 | Telegram Bot（Python 标准库） | 出口、分流、按应用选出口、规则集、解锁测试、测速、流量与活跃连接、备份恢复、iOS 描述文件、自定义域名；改配置前先校验，失败回滚 |
 | 链路证据 | pdg-dotwitness | 手机链路测试的 DoT 侧观测点。只在诊断会话的时间窗内记「有没有一次专门的 DoT 查询到达」，落盘的是随机标识的摘要，不含查询内容。不依赖 mosdns 的 metrics 接口 |
 | 内网面板 | Caddy（可选，方案 B） | 官方原版不带插件，只监听环回；证书由 acme.sh 走 DNS-01 签发。进程以 `pdg-lan` 身份跑，出站按 uid 白名单限死在面板表里的 `IP:端口` |
 | 证书 | certbot standalone | Let's Encrypt，自动续期 |
