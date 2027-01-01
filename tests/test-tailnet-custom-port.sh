@@ -171,6 +171,69 @@ _shellparse="$(grep -nE '(grep|sed|awk|cut)[^#]*PORT' <<<"$_ts_bodies" | grep -v
   && ok "端口派生里没有 shell 版 PORT 解析" \
   || bad "端口派生里出现了 shell 版 PORT 解析 —— 两份判据迟早对不上: $_shellparse"
 
+echo
+echo "══ 10. 收紧之后端口又改了: 改写时只换那一行的端口 ══"
+cat > "$WORK/p.in" <<'NFT'
+table inet pdg {
+  chain input {
+    iifname "tailscale0" tcp dport { 22 } accept
+    udp dport 41641 accept comment "pdg-tailnet-direct"
+    udp dport 41641 accept comment "mine"
+  }
+}
+NFT
+mkdefaults 'PORT=51820'
+run '_ssh_source_rewrite tailnet "'"$WORK"'/p.in" "'"$WORK"'/p.out"'
+sed 's/udp dport 41641 accept comment "pdg-tailnet-direct"/udp dport 51820 accept comment "pdg-tailnet-direct"/' "$WORK/p.in" > "$WORK/p.want"
+cmp -s "$WORK/p.out" "$WORK/p.want" \
+  && ok "只有我们那一行换成 51820, 别的行(含用户自己的 41641)逐字节没动" \
+  || bad "改写结果不对: $(diff "$WORK/p.want" "$WORK/p.out" | head -4 | tr '\n' ' ')"
+# 取不到端口时默认值是猜的, 不能拿猜的去改一条可能还对的规则
+mkdefaults 'PORT=abc'
+sed 's/41641 accept comment "pdg-tailnet-direct"/51820 accept comment "pdg-tailnet-direct"/' "$WORK/p.in" > "$WORK/q.in"
+run '_ssh_source_rewrite tailnet "'"$WORK"'/q.in" "'"$WORK"'/q.out"'
+cmp -s "$WORK/q.in" "$WORK/q.out" && ok "端口取不到时一个字不动" || bad "端口取不到却改了规则"
+
+echo
+echo "══ 11. 再跑一次 pdg ssh-source tailnet 就能跟上 ══"
+# 真跑命令的那一支: 配置文件换成临时的, 校验 / 加载 / 定时器用替身记下来。
+ARM="$WORK/arm.sh"; cp "$CLOSURE" "$ARM"
+for fn in _fw_ssh_match _ssh_source_apply _ssh_revert_path cmd_ssh_source; do extract "$fn" >> "$ARM"; echo >> "$ARM"; done
+sed -i "s#/etc/nftables\.conf#$WORK/live.conf#g" "$ARM"
+bash -n "$ARM" && grep -q "$WORK/live.conf" "$ARM" || bad "命令的闭包没搭起来"
+arm(){     # $1=有没有没确认的收紧(0 有 / 3 没有); 输出命令说的话, 末行是 rc
+  ( set +e
+    export TAILSCALED_DEFAULTS="$WORK/etc/default/tailscaled" REPO_DIR="$ROOT" PENDING="$1"
+    # shellcheck source=/dev/null
+    source "$ARM"
+    need_root(){ :; }; c_y(){ echo "$*"; }; c_g(){ echo "$*"; }
+    _ssh_revert_path(){ echo "$WORK/before.conf"; }
+    _ssh_via_tailnet(){ echo "问了会话" >> "$WORK/calls"; return 1; }
+    _ssh_revert_arm(){ echo "起了回退" >> "$WORK/calls"; }
+    systemctl(){ return "$PENDING"; }
+    nft(){ case "$*" in "-c -f "*) return 0;; "-f "*) echo "加载" >> "$WORK/calls";; "list chain"*) cat "$WORK/live.conf";; esac; }
+    cmd_ssh_source tailnet; echo "rc=$?" )
+}
+mkdefaults 'PORT=51820'; cp "$WORK/p.in" "$WORK/live.conf"; : > "$WORK/calls"
+out="$(arm 3)"
+{ cmp -s "$WORK/live.conf" "$WORK/p.want" && [[ "$out" == *"从 UDP 41641 改为 UDP 51820"*"rc=0" ]]; } \
+  && ok "端口跟上了, 也说清了从哪个改到哪个" || bad "没跟上: $out / $(diff "$WORK/p.want" "$WORK/live.conf" | head -3 | tr '\n' ' ')"
+[[ "$(cat "$WORK/calls")" == "加载" ]] \
+  && ok "只加载了一次; SSH 来源没变, 不要求经 tailnet 连着, 也不起自动回退" || bad "多做了事: $(tr '\n' ' ' < "$WORK/calls")"
+[[ ! -e "$WORK/before.conf" ]] && ok "改完不留「改动前」那份(它只给自动回退用)" || bad "留下了改动前的配置"
+: > "$WORK/calls"; out="$(arm 3)"
+{ [[ "$out" == *"无需改动"*"rc=0" ]] && [[ ! -s "$WORK/calls" ]]; } && ok "端口一致时再跑一次什么都不做" || bad "端口一致却又动了: $out"
+
+echo
+echo "══ 12. 不该动的两种情形 ══"
+mkdefaults 'PORT=abc'; cp "$WORK/q.in" "$WORK/live.conf"; : > "$WORK/calls"; out="$(arm 3)"
+{ [[ "$out" == *"无需改动"*"rc=0" ]] && cmp -s "$WORK/q.in" "$WORK/live.conf" && [[ ! -s "$WORK/calls" ]]; } \
+  && ok "端口取不到 → 不动" || bad "端口取不到却动了: $out"
+# 收紧还没确认时改端口, 会把自动回退要用的那份「收紧之前」盖成「收紧之后」, 到点回退就回不去了
+mkdefaults 'PORT=51820'; cp "$WORK/p.in" "$WORK/live.conf"; echo 收紧之前 > "$WORK/before.conf"; : > "$WORK/calls"; out="$(arm 0)"
+{ [[ "$out" == *"尚未确认"*"rc=1" ]] && cmp -s "$WORK/p.in" "$WORK/live.conf" && [[ "$(cat "$WORK/before.conf")" == 收紧之前 && ! -s "$WORK/calls" ]]; } \
+  && ok "有没确认的收紧 → 拒绝, 自动回退要用的那份没被盖掉" || bad "没确认时却动了: $out / $(cat "$WORK/before.conf")"
+
 echo "────────────────────────────────────────"
 echo "通过 $pass, 失败 $nfail"
 exit $(( nfail > 0 ? 1 : 0 ))

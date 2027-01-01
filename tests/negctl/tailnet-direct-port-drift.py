@@ -77,9 +77,9 @@ MUTATIONS = [
         ('if not line or line.startswith("#"):', 'if not line:', 1),
         ('m = re.match(r"^PORT\\s*=\\s*(.*)$", line)',
          'm = re.search(r"PORT\\s*=\\s*(.*)$", line)', 1)]),
-    ("⑤ 误导文案回潮", [
-        ('"sudo pdg ssh-source tailnet 只支持 41641 端口。如需恢复默认',
-         '"可以运行一次 pdg ssh-source tailnet 让放行跟上。如需恢复默认', 1)]),
+    ("⑤ 过时文案回潮(说这条命令只认 41641)", [
+        ('"请运行 sudo pdg ssh-source tailnet，会改为放行 UDP %d。',
+         '"sudo pdg ssh-source tailnet 只支持 41641 端口，请手动修改 /etc/nftables.conf，放行 UDP %d。', 1)]),
     ("⑥ 只加一行无关注释(反向对照, 不该有新失败)", [
         ('def check_tailnet_direct_port():',
          '# (负控的空转对照, 不改变任何行为)\ndef check_tailnet_direct_port():', 1)]),

@@ -982,10 +982,10 @@ def check_tailnet_direct_port():
 
     `pdg ssh-source tailnet` 会插一条 `udp dport 41641 accept comment "pdg-tailnet-direct"`。
     41641 是官方默认值, 但**它是可配的** —— Debian 12 上来自 /etc/default/tailscaled 的
-    `PORT=`, unit 经 EnvironmentFile 传给 `tailscaled --port=${PORT}`。项目里那个数字是
-    硬编码常量, 从不读那份文件。
+    `PORT=`, unit 经 EnvironmentFile 传给 `tailscaled --port=${PORT}`。收紧的时候按那份文件
+    放行, 之后要再跑一次这条命令(或者 `pdg update` 重建防火墙)才会跟上新端口。
 
-    用户改了 PORT 之后, 这条放行**静默地双向失效**:
+    用户改了 PORT 之后、跟上之前, 这条放行**静默地双向失效**:
       · 41641 那条没有监听者, 成了一个永远不会有人应答的陈旧放行;
       · 真正在用的端口被 input 链的 policy drop 挡住。
     于是 `pdg ssh-source` 当初要消除的冷启动窗口原样回来 —— 几小时没用 tailnet, 出事了
@@ -1027,9 +1027,8 @@ def check_tailnet_direct_port():
                 "放行的 UDP %d 与 %s 里声明的端口一致。" % (allowed, TAILSCALED_DEFAULTS))
     return ("warn", name,
             "防火墙放行的是 UDP %d，而 %s 中配置的是 PORT=%d，两者不一致，空闲一段时间后第一次 SSH 会超时。"
-            "sudo pdg ssh-source tailnet 只支持 41641 端口。如需恢复默认，请将 %s 改回 PORT=41641，"
-            "重启 tailscaled，再重新运行一次该命令；如需继续使用 %d，请手动修改 /etc/nftables.conf 中的对应规则。"
-            % (allowed, TAILSCALED_DEFAULTS, actual, TAILSCALED_DEFAULTS, actual))
+            "请运行 sudo pdg ssh-source tailnet，会改为放行 UDP %d。如果改完端口后还没有重启 tailscaled，请先重启。"
+            % (allowed, TAILSCALED_DEFAULTS, actual, actual))
 
 
 def _filesha(path):

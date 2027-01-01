@@ -140,18 +140,19 @@ for txt, label in (('PORT=45678\n', "无引号"),
     expect(label, run(NFT_WITH % 41641, txt), "warn", must=("45678",))
 
 print()
-print("== 7. 文案不得暗示 pdg ssh-source 会跟随自定义端口 ==")
+print("== 7. 文案要指到真能修好的那条命令 ==")
+# 这条命令以前只认 41641, 现在会按 tailscaled 配置的端口放行(tests/test-tailnet-custom-port.sh 第 10–12 节
+# 证明它真的会改)。提示要跟着实际走: 说清会改成哪个端口, 不再让人去手改 nftables.conf。
 _lv, _n, _msg = run(NFT_WITH % 41641, 'PORT="45678"\n')
-for phrase in ("让放行跟上", "自动跟随", "会跟着改"):
-    if phrase in _msg:
-        bad("漂移文案里仍有误导措辞 %r —— 该命令只会生成 41641" % phrase)
-        break
+if "sudo pdg ssh-source tailnet" in _msg and "改为放行 UDP 45678" in _msg:
+    ok("文案说清了跑哪条命令、会改成哪个端口")
 else:
-    ok("漂移文案没有暗示该命令会跟随自定义端口")
-if "41641" in _msg and ("只支持" in _msg or "只生成" in _msg or "只认" in _msg):
-    ok("文案明说了该命令目前只支持默认端口")
+    bad("文案没说清怎么修: " + _msg[:160])
+_stale = [w for w in ("只支持", "只生成", "只认", "手动修改", "/etc/nftables.conf") if w in _msg]
+if _stale:
+    bad("文案还带着过时的说法 %r" % _stale)
 else:
-    bad("文案没说清该命令只支持 41641: " + _msg[:120])
+    ok("文案没有「只支持 41641」「手动修改」这类过时说法")
 # 盯的是**冒充运行时事实**这一形态, 不是某个字。defaults 只是端口的配置来源, 进程有没有
 # 按它跑, 这条判据管不着 —— 所以不能写"实际监听/监听端口/在监听", 只能写"声明/配置"。
 _claims_runtime = [w for w in ("实际监听", "监听端口", "正在监听", "监听的端口") if w in _msg]

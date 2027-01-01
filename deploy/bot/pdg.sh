@@ -7406,7 +7406,14 @@ _ssh_source_rewrite(){          # $1=目标模式(any|tailnet) $2=输入 $3=输�
     sed -E -e 's|^([[:space:]]*)tcp dport \{ ([0-9]+) \} accept$|\1iifname "tailscale0" tcp dport { \2 } accept|' "$src" > "$dst" || return 1
     # 已经在就不重复插(幂等)。**按 comment 认, 不按端口号认** —— 端口是可配的, 按数字认
     # 的话换过端口的机器会被判成"还没插", 于是插第二条, 两条都在。
-    if ! grep -qE '^[[:space:]]*udp dport [0-9]+ accept comment "pdg-tailnet-direct"$' "$dst"; then
+    # 已经有那一行、而 tailscaled 的端口后来改过: 只换端口, 不动别的。端口取不到时不动 ——
+    # 那时 _ssh_ts_port 给的是默认值, 拿它去改等于把一条可能还对的规则改错。
+    local o; o="$(_ssh_ts_probe)"
+    if grep -qE '^[[:space:]]*udp dport [0-9]+ accept comment "pdg-tailnet-direct"$' "$dst"; then
+      if [[ -z "${o#*$'\t'}" ]]; then
+        sed -i -E 's|^([[:space:]]*)udp dport [0-9]+ accept comment "pdg-tailnet-direct"$|\1udp dport '"${o%%$'\t'*}"' accept comment "pdg-tailnet-direct"|' "$dst" || return 1
+      fi
+    else
       sed -i -E 's|^([[:space:]]*)iifname "tailscale0" tcp dport \{ ([0-9]+) \} accept$|\1iifname "tailscale0" tcp dport { \2 } accept\n\1'"$(_ssh_ts_accept)"'|' "$dst" || return 1
     fi
   else
@@ -7650,7 +7657,24 @@ cmd_ssh_source(){
       # 幂等判据同样按 comment 认。按 41641 认的话, 换过端口的机器每次都被判成"还没收紧",
       # 于是重复 apply 并**再起一次自动回退定时器** —— 而用户以为什么都没发生。
       if [[ -n "$cur" ]] && grep -qE '^[[:space:]]*udp dport [0-9]+ accept comment "pdg-tailnet-direct"$' /etc/nftables.conf; then
-        echo "已经是 tailnet, 无需改动。"; return 0
+        # 已经收紧。tailscaled 的端口之后改过的话, 只把那一行的端口跟上: SSH 那行一个字不动,
+        # 所以不要求此刻经 tailnet 连着, 也不起自动回退。
+        local _have _now
+        _have="$(sed -nE '/^[[:space:]]*udp dport [0-9]+ accept comment "pdg-tailnet-direct"$/{s/.*udp dport ([0-9]+) .*/\1/p;q}' /etc/nftables.conf)"
+        _now="$(_ssh_ts_port)"; _tswhy="$(_ssh_ts_why)"
+        if [[ -n "$_tswhy" || "$_have" == "$_now" ]]; then
+          echo "已经是 tailnet, 无需改动。"; return 0
+        fi
+        # 有一次收紧还没确认时不能改: 改端口会先存一份「改动前」的配置, 正好盖掉自动回退要用的那一份,
+        # 到点回退就回不到收紧之前了。
+        if systemctl is-active "$_SSH_REVERT_UNIT.timer" >/dev/null 2>&1; then
+          c_y "⚠️ 上一次收紧尚未确认，暂不能更新端口。请先运行 sudo pdg ssh-source confirm，再重新运行本命令。"
+          return 1
+        fi
+        _ssh_source_apply tailnet || return 1
+        rm -f "$(_ssh_revert_path)"
+        c_g "✅ Tailscale 直连端口已从 UDP $_have 改为 UDP $_now，SSH 来源限制没有变化。"
+        return 0
       fi
       # ★ 前置判据: 你此刻必须正通过 tailnet 连着
       if ! _ssh_via_tailnet; then
