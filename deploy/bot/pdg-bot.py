@@ -3444,8 +3444,10 @@ def kernel_page():
                                              KRN_SRC.get(kv.get("source", ""), _esc(kv.get("source", "")))),
              "指定版本: <code>%s</code>" % _esc(kv.get("pin", ""))]
     if kv.get("latest"):
-        lines.append("上游最新稳定版: <code>%s</code>(%s)→ %s" % (
-            _esc(kv["latest"]), _esc(kv.get("latest_published", "")),
+        # 发布时间只留日期(2026-12-24T13:46:01Z → 2026-12-24)。不是这个写法就原样显示, 不猜。
+        day = re.sub(r"^(\d{4}-\d\d-\d\d)T\d\d:\d\d:\d\dZ$", r"\1", kv.get("latest_published", ""))
+        lines.append("上游最新稳定版: <code>%s</code> (%s) → %s" % (
+            _esc(kv["latest"]), _esc(day),
             KRN_VERDICT.get(kv.get("verdict", ""), _esc(kv.get("verdict", "")))))
     else:
         lines.append("上游最新稳定版: 无法获取(%s)" % _esc(kv.get("verdict_why", "")))

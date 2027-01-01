@@ -95,6 +95,11 @@ text, kb = bot.kernel_page()
 check(SH[-1] == [bot.PDG_CLI, "kernel", "status", "--kv", "--online"], "页面读的是 pdg kernel status --kv --online")
 check("跟发布" in text and "krn_follow" in cbs(kb) and "krn_up" not in cbs(kb),
       "跟发布: 只给「改成跟上游」, 不给换核")
+check("上游最新稳定版: <code>v1.19.34</code> (2026-11-01) → 可更换" in text.split("\n"),
+      "上游最新版那一行: 发布时间只显示日期, 箭头两边有空格")
+KV.update(latest_published="2026-11-01 <x>")
+check("(2026-11-01 &lt;x&gt;) →" in bot.kernel_page()[0], "发布时间不是认得的写法时原样显示(照样转义)")
+KV.update(latest_published="2026-11-01T00:00:00Z")
 KV.update(mode="upstream", auto="off", source="pin")
 text, kb = bot.kernel_page()
 c = cbs(kb)
