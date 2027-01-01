@@ -1212,31 +1212,44 @@ def add_group(name, members):
     return ok, (f"✅ 故障切换组 <b>{name}</b> = {' › '.join(members)}\n"
                 "按探测延迟选择出口，并在出口不可用时切换。可在「🎯 默认出口」或分流规则里选择它。" if ok else msg)
 
-# ── 直连表 (mosdns) ──
-def _read_direct():
-    if not os.path.exists(MOSDNS_DIRECT):
+# ── 直连表 / 劫持表 (mosdns 的 domain_set 文件, 一行一条) ──
+def _list_entry(line):
+    """一行 → 名单里的一条; 注释与空行 → None。「domain:」是默认写法, 去掉; 手写的 full: / keyword: / regexp: 原样。"""
+    s = line.split("#", 1)[0].strip()
+    return (s[len("domain:"):] if s.startswith("domain:") else s) or None
+
+def _read_list(path):
+    if not os.path.exists(path):
         return []
-    return [l.strip().replace("domain:", "") for l in open(MOSDNS_DIRECT)
-            if l.strip() and not l.startswith("#")]
+    with open(path, encoding="utf-8") as f:
+        return [e for e in map(_list_entry, f) if e]
+
+def _list_text(path, head, want):
+    """名单改成 want 之后的完整内容(不落盘)。**只加减要动的那几行**, 别的原样留着: 以前是整份重写, 手写的
+    full:a.example 会变成 domain:full:a.example, 从此匹配不上, 也没有任何提示; 注释也会丢。"""
+    want, lines = set(want), []
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    keep = [l for l in lines if _list_entry(l) is None or _list_entry(l) in want] or [head]
+    return "".join(l + "\n" for l in keep + ["domain:" + d for d in sorted(want - {_list_entry(l) for l in keep})]).encode("utf-8")
+
+def _read_direct():
+    return _read_list(MOSDNS_DIRECT)
 
 def _direct_text(domains):
     """直连表内容(不落盘)。落盘与 mosdns 重启由事务统一做 —— 以前这里自己写自己重启,
     连 mosdns 有没有起来都不查。"""
-    return ("# pdg-bot 自定义直连\n"
-            + "".join("domain:" + d + "\n" for d in sorted(set(domains)))).encode("utf-8")
+    return _list_text(MOSDNS_DIRECT, "# pdg-bot 自定义直连", domains)
 
 def _read_hijack():
     """指到出口的域名劫持表。mosdns 的 hijack_set 只装 geosite 策展分类, 不含任意个人域名 ——
     不把这些域名劫持到网关, 手机会拿到真实 IP 直连, 内核里的出口规则永远不会被命中。"""
-    if not os.path.exists(MOSDNS_HIJACK):
-        return []
-    return [l.strip().replace("domain:", "") for l in open(MOSDNS_HIJACK)
-            if l.strip() and not l.startswith("#")]
+    return _read_list(MOSDNS_HIJACK)
 
 def _hijack_text(domains):
     """出口域名劫持表内容(不落盘)。domain_set 只在 mosdns 启动时加载, 故事务里必带 restart。"""
-    return ("# pdg-bot 显式出口域名劫持表(指到出口的域名必须由 mosdns 劫持才会进代理)\n"
-            + "".join("domain:" + d + "\n" for d in sorted(set(domains)))).encode("utf-8")
+    return _list_text(MOSDNS_HIJACK, "# pdg-bot 显式出口域名劫持表(指到出口的域名必须由 mosdns 劫持才会进代理)", domains)
 
 # ── mosdns DNS 上游 (remote=国际 / local=国内; 用于接 DNS 解锁等自定义解析器) ──
 def _upstreams(which):

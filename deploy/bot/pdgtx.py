@@ -641,7 +641,8 @@ def _nft_bin():
         return shutil.which("nft") or ""
 
 
-_MOSDNS_LINE = re.compile(r"^(#.*|\s*|(domain|full|keyword|regexp):\S+|[A-Za-z0-9_.*-]+)$")
+# 行尾可以带注释(mosdns 认): 以前这里不认, 名单里只要有一行手写的「domain:x  # 说明」, 在 Bot 里加减什么规则都会被拒。
+_MOSDNS_LINE = re.compile(r"^(#.*|\s*|((domain|full|keyword|regexp):\S+|[A-Za-z0-9_.*-]+)(\s+#.*)?)$")
 
 
 # https://<host>[:443][/path] —— userinfo(`@`)、非 443 端口、非 https 一律匹配不上。

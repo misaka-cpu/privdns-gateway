@@ -119,6 +119,33 @@ def main():
     assert not ({"b.example", "c.example"} & hijacked()), "批量删除未清劫持表"
     ok("del_rules_bulk: 批量删除同步清劫持表")
 
+    # ── 手写的行原样留着: 在 Bot 里加减规则只动那一行 ──
+    # 以前整份重写, full:a.example 会变成 domain:full:a.example, 从此匹配不上。
+    HJ, DI = "/etc/mosdns/rules/custom_hijack.txt", "/etc/mosdns/rules/custom_direct.txt"
+    HAND = ("# 我的注释\n\nfull:a.example\nkeyword:foo\n  regexp:^x[0-9]+\\.example$\nbare.example\n"
+            "domain:old.example   # 公司用\ndomain:z.example\n")
+    txt = lambda p: BOX.read(p).decode("utf-8")
+    BOX.put(HJ, HAND.encode("utf-8")); BOX.put(DI, HAND.encode("utf-8"))
+    assert bot._read_hijack() == bot._read_direct() == ["full:a.example", "keyword:foo", "regexp:^x[0-9]+\\.example$", "bare.example", "old.example", "z.example"], bot._read_hijack()
+    assert bot.add_rule("new.example", "jp")[0] and txt(HJ) == HAND + "domain:new.example\n" and txt(DI) == HAND, txt(HJ)
+    assert bot.add_rule("old.example", "jp")[0] and bot.add_rule("bare.example", "jp")[0] and txt(HJ) == HAND + "domain:new.example\n", txt(HJ)
+    ok("加规则: 只多一行, 手写的写法、注释、空行一个字节不变; 名单里已有的(带行尾注释的、没写前缀的)不重复加")
+    assert bot.del_rule("new.example")[0] and txt(HJ) == HAND and bot.del_rules_bulk(["old.example"])[0] and txt(HJ) == HAND.replace("domain:old.example   # 公司用\n", ""), txt(HJ)
+    ok("删规则: 只少那一行(带行尾注释的也认得)")
+    BOX.put(DI, HAND.encode("utf-8"))
+    assert bot.add_rule("d.example", "direct")[0] and txt(DI) == HAND + "domain:d.example\n", txt(DI)
+    assert bot.del_rules_bulk(["d.example", "full:a.example"])[0] and txt(DI) == HAND.replace("full:a.example\n", ""), txt(DI)
+    assert "keyword:foo" in [d for d, _ in bot.deletable_domains()]
+    ok("直连表同样; 手写的那几条仍列得出来、删得掉")
+    BOX.put(HJ, b"no-newline.example"); assert bot.add_rule("n.example", "jp")[0] and txt(HJ) == "no-newline.example\ndomain:n.example\n", txt(HJ)
+    BOX.put(HJ, b""); assert bot.add_rule("m.example", "jp")[0] and txt(HJ).startswith("# pdg-bot ") and txt(HJ).endswith(")\ndomain:m.example\n"), txt(HJ)
+    ok("最后一行没有换行符、名单是空的, 也不会写坏")
+    for bad in ("foo bar", "domain:a b", "domain:", "full: x # y", "说明 # y"):
+        assert not bot._pdgtx()._v_mosdns_lines("x", ("domain:a.example  # 说明\n%s\n" % bad).encode("utf-8"), None)[0], bad
+    ok("行尾注释放行了, 不成样子的行照样拒")
+    for d in ("m.example", "n.example", "bare.example"): bot.del_rule(d)
+    BOX.put(HJ, b""); BOX.put(DI, b"")
+
     # ── mosdns 模板: hijack_set 必须包含用户劫持表 ──
     tmpl = (ROOT / "deploy/mosdns/config.yaml").read_text(encoding="utf-8")
     seg = tmpl[tmpl.index("tag: hijack_set"):tmpl.index("tag: force_hijack")]
@@ -237,12 +264,17 @@ def main():
     assert got == (set(), True, False), got
     ok("清理: 名单是上一版的 WDA 清单写进去的, 也认得出")
     got = backfill([], [], have=wda)
-    assert got == (set(), True, False) and raw["txt"] == "", (got, raw)
-    ok("清理: 名单里只有这一批时清空(文件留着, mosdns 要它)")
+    assert got == (set(), True, False) and raw["txt"].startswith("# pdg-bot ") and raw["txt"].count("\n") == 1, (got, raw)
+    ok("清理: 名单里只有这一批时只剩表头(文件留着, mosdns 要它)")
     body = "# 我的注释\n\nfull:netflix.com\n  domain:foo.netflix.com\ndomain:keep.example\nkeyword:youtube\n"
     got = backfill([], [], have=body.replace("domain:keep", "domain:netflix.com\ndomain:keep") + "domain:openai.com\n")
     assert raw["txt"] == body and raw["n"] == 1 and got[2] is False, raw
     ok("清理: 注释、空行、别的写法、子域名都原样留着, 一个字节不多不少")
+    got = backfill([pin], [], have=body)
+    assert raw["txt"] == body + "domain:ip.skk.moe\ndomain:netflix.com\n" and got[1] and not got[2], raw
+    got = backfill([pin], [], have=body + "netflix.com\ndomain:ip.skk.moe # 自己写的\n")
+    assert raw["txt"] == body + "netflix.com\ndomain:ip.skk.moe # 自己写的\n" and got[1:] == (False, False), raw
+    ok("回填: 也只加缺的那几行, 手写的写法不变; 已有的(没写前缀的、带行尾注释的)不重复加")
     for title, rules in (("读不懂", "{坏的"), ("没有这个文件", None), ("少了规则那一段", '{"route": {}}'),
                          ("有一条规则不成样子", json.dumps({"route": {"rules": [pin, "?"]}})),
                          ("域名那一栏不是列表也不是字", json.dumps({"route": {"rules": [{"outbound": "hk", "domain": 5}]}}))):

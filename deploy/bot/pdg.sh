@@ -6104,8 +6104,9 @@ except Exception:
 # v1.15.0 之前开着 WDA 升级过的机器, 名单里已经混进了那批域名, 关掉 WDA 也还在。在这里清掉, 条件缺一不可:
 # 域名在 WDA 清单里(现用的那份, 或程序自带的那份 —— 关掉 WDA 之后现用的是空的), 而且没有任何一条用户自己的
 # 规则点名它。规则读不全(known 为假)就分不清是谁加的, 一个都不删。只删整行相同的, 手写的其它行原样留着。
+old = open(hj, encoding="utf-8").read().splitlines() if os.path.exists(hj) else []
 gone = set()
-if known and os.path.exists(hj):
+if known and old:
     auto = set(wda)
     try:
         for n in ast.parse(open(botpy, encoding="utf-8").read()).body:
@@ -6113,20 +6114,17 @@ if known and os.path.exists(hj):
                 auto |= set(ast.literal_eval(n.value))
     except (OSError, ValueError, SyntaxError):
         pass
-    lines = open(hj, encoding="utf-8").read().splitlines(True)
-    gone = {l.strip()[7:] for l in lines if l.strip().startswith("domain:")} & (auto - doms)
-    if gone:
-        with open(hj, "w", encoding="utf-8") as f:
-            f.writelines(l for l in lines if l.strip() not in {"domain:" + d for d in gone})
-cur = set()
-if os.path.exists(hj):
-    cur = {l.strip().replace("domain:", "") for l in open(hj, encoding="utf-8")
-           if l.strip() and not l.startswith("#")}
-if not os.path.exists(hj) or (doms - cur):
+    gone = {l.strip()[7:] for l in old if l.strip().startswith("domain:")} & (auto - doms)
+
+# 只加减要动的那几行, 别的原样留着(与 pdg-bot 的 _list_text 同一个做法): 整份重写会把手写的 full:a.example
+# 变成 domain:full:a.example, 从此匹配不上。
+keep = [l for l in old if l.strip() not in {"domain:" + d for d in gone}]
+have = {l.split("#", 1)[0].strip() for l in keep}
+add = sorted(d for d in doms if d not in have and "domain:" + d not in have)
+changed = bool(add) or not os.path.exists(hj)
+if gone or changed:
     with open(hj, "w", encoding="utf-8") as f:
-        f.write("# pdg-bot 显式出口域名劫持表(指到出口的域名必须由 mosdns 劫持才会进代理)\n")
-        f.writelines("domain:" + d + "\n" for d in sorted(cur | doms))
-    changed = True
+        f.writelines(l + "\n" for l in (keep or ["# pdg-bot 显式出口域名劫持表(指到出口的域名必须由 mosdns 劫持才会进代理)"]) + ["domain:" + d for d in add])
 
 s = open(mc, encoding="utf-8").read()
 if hj not in s:                      # 按实际路径判幂等, 不靠硬编码文件名子串
