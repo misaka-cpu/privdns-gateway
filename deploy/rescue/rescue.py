@@ -52,6 +52,14 @@ EMERGENCY_API = ("enable", "restore", "status", "candidates")
 AUDIT_TAIL = 30                                        # 审计只回最近这么多条
 
 
+def _bj(ts, fmt="北京时间 %Y-%m-%d %H:%M"):
+    """给人看的时刻一律按北京时间: 服务器多半是 UTC, 直接显示会差 8 小时。读不懂的写「?」, 不让页面打不开。"""
+    try:
+        return time.strftime(fmt, time.gmtime(float(ts) + 8 * 3600)) if ts else "?"
+    except (TypeError, ValueError, OverflowError, OSError):
+        return "?"
+
+
 # ── 事务核心: 有就用, 没有也要能开页面(它可能正是坏掉的那一个) ────────────────
 # pdgtx.py 与 cfgrestore.py **属于业务恢复范围**(有意不列入救援保护清单): 一次完整恢复本来
 # 就该把它们换成快照里的版本。于是"恢复完之后它们是旧版"是**正常结果**, 不是故障。
@@ -559,7 +567,7 @@ def status_page():
     if last:
         pre = last.get("pre_rescue_snapshot") or ""
         cap_rows += _row("上次完整恢复", "%s · %s" % (
-            time.strftime("%m-%d %H:%M", time.localtime(last.get("ts") or 0)),
+            _bj(last.get("ts")),
             str(last.get("state") or "")))
         # pre-rescue ID 是"换回去"的唯一凭据 —— 结果页关掉了、服务重启了, 它都得还在
         cap_rows += _row("可用于换回的 pre-rescue 快照",
@@ -606,8 +614,7 @@ def emergency_page(csrf, nonce, msg="", cls="warn"):
         rows += _row("启用前的原出口",
                      (stt["original_final"] if stt["original_present"] else "(原本没有 route.final)")) \
             + _row("当前紧急出口", stt["emergency_final"]) \
-            + _row("启用时间", time.strftime("%Y-%m-%d %H:%M",
-                                             time.localtime(stt["enabled_at"] or 0)))
+            + _row("启用时间", _bj(stt["enabled_at"]))
     note = ""
     if stt["stale"]:
         note = ("<p class=bad>当前默认出口已经不是记录里的紧急出口了 —— 这期间有别的入口"
@@ -791,10 +798,10 @@ def snapshots_page():
                 return "<a href='/snapshot/%s'>查看可恢复的配置</a>" % html.escape(name)
             return ("<span class=muted>%s</span> · <a href='/breakglass/%s'>紧急完整恢复</a>"
                     % (DEGRADED, html.escape(name)))
-        body = "<table><tr><th>快照</th><th>大小</th><th>时间</th><th></th></tr>" + "".join(
+        body = "<table><tr><th>快照</th><th>大小</th><th>北京时间</th><th></th></tr>" + "".join(
             "<tr><td>%s</td><td>%.1f MB</td><td>%s</td><td>%s</td></tr>" % (
                 html.escape(s["name"]), s["size"] / 1048576.0,
-                time.strftime("%Y-%m-%d %H:%M", time.localtime(s["mtime"])),
+                _bj(s["mtime"], "%Y-%m-%d %H:%M"),
                 _act(s["name"]))
             for s in snaps) + "</table>"
     return page("PDG 救援 · 快照",
@@ -819,7 +826,7 @@ def snapshot_confirm_page(snap_id, csrf, nonce, sessions=None):
     fmt = cr.snap_format(members)
     digest = cr.snapshot_digest(snap_id)
     p = cr.snapshot_path(snap_id)
-    made = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(p))) if p else "?"
+    made = _bj(os.path.getmtime(p)) if p else "?"
     rows = _row("快照 ID", snap_id) + _row("创建时间", made) \
         + _row("结构版本", "%s(兼容性识别结果, 非快照自带声明)" % fmt) \
         + _row("内容摘要", digest[:16] + "…") + _row("来源", "本机 pdg snapshot")
@@ -890,7 +897,7 @@ def breakglass_confirm_page(snap_id, csrf, nonce, api=None, fmt="", digest="", e
                     "<h1>紧急完整恢复</h1><p class=bad>%s</p>"
                     "<p><a href=/snapshots>返回</a></p>" % html.escape(err))
     p = api.snapshot_path(snap_id)
-    made = time.strftime("%Y-%m-%d %H:%M", time.localtime(os.path.getmtime(p))) if p else "?"
+    made = _bj(os.path.getmtime(p)) if p else "?"
     rows = _row("快照 ID", snap_id) + _row("创建时间", made) + _row("来源", "本机 pdg snapshot") \
         + _row("结构版本", "%s(兼容性识别结果, 非快照自带声明)" % fmt) \
         + _row("内容摘要", digest[:16] + "…")
@@ -1020,9 +1027,9 @@ def audit_page():
     if not recs:
         body = "<p class=muted>暂无审计记录。</p>"
     else:
-        body = "<table><tr><th>时间</th><th>操作</th><th>状态</th><th>来源</th></tr>" + "".join(
+        body = "<table><tr><th>北京时间</th><th>操作</th><th>状态</th><th>来源</th></tr>" + "".join(
             "<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
-                time.strftime("%m-%d %H:%M", time.localtime(r.get("ts") or 0)),
+                _bj(r.get("ts"), "%m-%d %H:%M"),
                 html.escape(_redact(str(r.get("op")))),
                 html.escape(str(r.get("state"))), html.escape(str(r.get("source"))))
             for r in reversed(recs)) + "</table>"

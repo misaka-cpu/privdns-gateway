@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """给人看的时刻一律是北京时间, 内部英文不上屏: 自检「配置事务」「DNS 去广告」「规则集」/ iOS 描述文件页与 pdg ios status /
-pdg kernel status / pdg adblock status。(「🧬 内核」页在 test-bot-kernel-page.py。)
+pdg kernel status / pdg adblock status / 救援页。(「🧬 内核」页在 test-bot-kernel-page.py。)
 
 机器读的那几份(--kv、meta.json、kernel.json)仍是 UTC 原样, 这里也钉住 —— 换算只发生在显示那一步。
 """
@@ -9,7 +9,9 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
+from types import SimpleNamespace as NS
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -130,6 +132,40 @@ for raw, want in ((json.dumps({"count": 5, "updated": UTC}), CN + " 更新"), ("
     check(got == want + "\n", "meta.json = %s → %s" % (raw, want), got)
 src = Path(pdg).read_text(encoding="utf-8")
 check("更新于 $updated" not in src and src.count("$(_adb_when)") == 2, "状态页与「检查域名」都走这一个函数", src.count("$(_adb_when)"))
+
+print("══ 6. 救援页 ══")
+os.environ["TZ"] = "America/New_York"; time.tzset()          # 服务器设成什么时区都一样
+T0 = 1798736700.0
+SD = os.path.join(W, "snaps"); os.environ["PDG_SNAP_DIR"] = SD
+os.makedirs(SD + "/20261231-170500"); Path(SD, "20261231-170500", "snap.tar.gz").write_bytes(b"x")
+os.utime(SD + "/20261231-170500/snap.tar.gz", (T0, T0))
+spec = u.spec_from_file_location("pdg_rescue", str(ROOT / "deploy/rescue/rescue.py"))
+rescue = u.module_from_spec(spec)
+spec.loader.exec_module(rescue)
+for v, want in ((T0, CN), (str(int(T0)), CN), (None, "?"), (0, "?"), ("", "?"), ("昨天", "?"), ([1], "?"), (1e30, "?"), (float("nan"), "?")):
+    check(rescue._bj(v) == want, "%r → %s" % (v, want), rescue._bj(v))
+HT = lambda b: b.decode("utf-8") if isinstance(b, bytes) else b
+rescue.svc_states = lambda: {"mosdns": "active"}
+rescue.tx_overview = lambda: {"available": True, "pending": [], "recent": [], "leftover": []}
+for ts, short in ((T0, "01-01 01:05"), ("坏的", "?"), (None, "?")):
+    rescue.audit_tail = lambda n=30, _t=ts: [{"ts": _t, "op": rescue.OP_BREAKGLASS, "state": "ok", "source": "web", "pre_rescue_snapshot": "20261231-170500"}]
+    check("<th>北京时间</th><th>操作</th>" in HT(rescue.audit_page()) and "<tr><td>%s</td>" % short in HT(rescue.audit_page()), "审计页: %r → %s" % (ts, short))
+    check("%s · ok" % (CN if short != "?" else "?") in HT(rescue.status_page()), "状态页「上次完整恢复」: %r" % (ts,))
+rescue._cfgrestore = lambda: None
+pg = HT(rescue.snapshots_page())
+check("<th>大小</th><th>北京时间</th>" in pg and "<td>2027-01-01 01:05</td>" in pg, "快照列表")
+rescue._emergency = lambda: NS(candidates=lambda *a, **k: [])
+rescue._emergency_status = lambda: {"current_final": "hk", "stale": False, "active": True, "original_final": "jp", "original_present": True, "original_available": True,
+                                    "emergency_final": "hk", "enabled_at": T0, "candidates": []}
+check(CN in HT(rescue.emergency_page("c", "n")), "紧急出口页「启用时间」")
+api = NS(snapshot_ids=lambda: ["20261231-170500"], snapshot_path=lambda s: os.path.join(SD, s, "snap.tar.gz"), list_members=lambda s: ([], ""),
+         classify=lambda m: ({}, [], []), snap_format=lambda m: "v1.6", snapshot_digest=lambda s: "d" * 64, MEMBER_TARGET={})
+rescue._breakglass = lambda: NS(_protected_paths=lambda: [])
+check(CN in HT(rescue.breakglass_confirm_page("20261231-170500", "c", "n", api=api, fmt="v1.6", digest="d" * 64)), "完整恢复确认页「创建时间」")
+rescue._cfgrestore = lambda: api
+check(CN in HT(rescue.snapshot_confirm_page("20261231-170500", "c", "n")), "配置恢复确认页「创建时间」")
+rsrc = (ROOT / "deploy/rescue/rescue.py").read_text(encoding="utf-8")
+check("localtime" not in rsrc and rsrc.count("strftime(") == 1, "救援页没有漏掉的时刻", rsrc.count("strftime("))
 
 print("test-human-times.py: 通过 %d, 失败 %d" % (PASS[0], FAIL[0]))
 sys.exit(1 if FAIL[0] else 0)
