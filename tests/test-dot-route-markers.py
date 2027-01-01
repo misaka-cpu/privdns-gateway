@@ -16,6 +16,7 @@
 近似标记(带后缀/缩进不同/大小写不同)绝不能被当成 absent —— 那会让 render 追加第二份,
 正是这次事故的形态。它必须 fail-closed。
 """
+import difflib
 import os
 import re
 import sys
@@ -218,6 +219,15 @@ o1, r1 = d.render(BASE, DOM)
 (ok if o1 and d.user_part(r1) == BASE else bad)(
     "render 之后 user_part() 逐字节等于渲染前的底本"
     if o1 and d.user_part(r1) == BASE else "render 动了受管块之外的内容")
+
+sect("⑨ 新装出来的配置, 第一次升级重写受管块时一个字节都不变")
+# 差一个字节, 迁移就会当成"内容变了"去重启 mosdns —— 刚装好的机器第一次升级白白断一下。
+fresh = tpl_src.replace("__DOT_DOMAIN__", DOM)
+o1, r1 = d.render(fresh, DOM)
+diff = [x for x in difflib.unified_diff(fresh.splitlines(), (r1 if o1 else "").splitlines(), lineterm="", n=0) if x[:1] in "+-"][2:]
+(ok if o1 and r1 == fresh else bad)(
+    "模板渲染后再重写, 逐字节相同" if o1 and r1 == fresh
+    else "新装机器第一次升级会改写配置: %s" % (diff[:3] if o1 else r1))
 
 print("\n" + "─" * 66)
 print("通过 %d, 失败 %d" % (npass, nfail))
