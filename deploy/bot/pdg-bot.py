@@ -153,6 +153,22 @@ def _api_read(sock, resp, deadline):
     return bytes(buf)
 
 
+def _api_keepalive(sock):
+    """让这条连接安静 15 秒就探一下对端。
+
+    getUpdates 最多干等 50 秒, 期间一个字节都没有。路上任何一处把安静的连接忘掉(VPS 自带的
+    nf_conntrack_tcp_timeout_established 有设成 30 秒的, 运营商的 NAT 也会), Telegram 之后送来的
+    点击就进不来, 要等 70 秒的空闲超时才重连 —— 用户停一会儿再点, 最久等四十多秒。
+    探测让沿途一直记得这条连接; 对端真断了, 也在 30 秒左右发现, 不必等满 70 秒。"""
+    try:
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 15)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPINTVL, 5)
+        sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_KEEPCNT, 3)
+    except (OSError, AttributeError):
+        pass                             # 设不上就和以前一样, 不影响收发
+
+
 def post(method, params, deadline=None):
     """调一次 Telegram API。
 
@@ -202,6 +218,7 @@ def post(method, params, deadline=None):
                 if conn.sock is not None:
                     conn.sock.settimeout(_to)
             conn.request("POST", path, body, hdr)
+            _api_keepalive(conn.sock)              # 每次都设: http.client 会自己悄悄重连, 那是条新 socket
             # 必须在 getresponse() **之前**抓住这条 socket: Connection: close 会在
             # getresponse() 里把 conn.sock 置空, 之后就再也拿不到正在读的那个资源了。
             sk = conn.sock

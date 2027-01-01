@@ -6,7 +6,8 @@
   · 真的是 HTML 写错、消息被删掉时, 原来的退路都还在;
   · 停转圈接着用上一条连接; 空太久的、被对面关掉的不影响这一次; 一次卡住不拖住下一次;
   · 要等一两秒的设置, 点下去先说「正在设置」;
-  · 日志和「测于」的时刻与服务器设的时区无关。
+  · 日志和「测于」的时刻与服务器设的时区无关;
+  · 停一会儿再点: 到 Telegram 的每条连接都开着保活, 路上不会把安静的连接忘掉。
 """
 import contextlib
 import html
@@ -91,6 +92,8 @@ class H(http.server.BaseHTTPRequestHandler):
         b = json.dumps(answer(m, p)).encode()
         self.send_response(200)
         self.send_header("Content-Length", str(len(b)))
+        if m == "byeBye":                       # 对面答完就关: http.client 下次会自己重连
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(b)
 
@@ -241,6 +244,34 @@ eq("服务器设成什么时区都一样, 跨天也对", got, [("01-01", "00:11:
 src = (ROOT / "deploy/bot/pdg-bot.py").read_text(encoding="utf-8")
 eq("给人看的时刻没有漏掉的(剩下两处是备份的文件名)", re.findall(r'.*time\.strftime\(.*', src),
    [x for x in re.findall(r'.*time\.strftime\(.*', src) if "pdg-backup-" in x or "return time.strftime(fmt, time.gmtime(" in x])
+
+# ══ 5. 停一会儿再点 ═══════════════════════════════════════════════════════
+# 有的 VPS 自带 nf_conntrack_tcp_timeout_established=30: 安静 30 秒, 连接就被忘掉, 点击进不来。
+# 所以安静 20 秒之内就得探一次; 真断了, 也得在 50 秒的长轮询结束之前发现。
+def alive(s):
+    on, idle, every, cnt = (s.getsockopt(*o) for o in ((socket.SOL_SOCKET, socket.SO_KEEPALIVE), (socket.IPPROTO_TCP, socket.TCP_KEEPIDLE),
+                                                       (socket.IPPROTO_TCP, socket.TCP_KEEPINTVL), (socket.IPPROTO_TCP, socket.TCP_KEEPCNT)))
+    return bool(on) and 5 <= idle <= 20 and idle + every * cnt < 50
+
+
+bot._tls.conn = None
+bot.post("getUpdates", {"timeout": 50})
+eq("等消息的那条连接开着保活", alive(bot._tls.conn.sock), True)
+tap("g1")
+eq("停转圈的那条连接也开着", [alive(c.sock) for c, _ in kept()], [True])
+conn = bot._tls.conn
+bot.post("byeBye", {})
+gone = conn.sock is None
+bot.post("getUpdates", {"timeout": 50})
+eq("对面答完就关, 自己重连的那条也开着", (gone, bot._tls.conn is conn, alive(conn.sock)), (True, True, True))
+
+
+class NoOpt:
+    def setsockopt(self, *a):
+        raise OSError("不支持")
+
+
+eq("设不上保活: 不报错, 照常收发", [bot._api_keepalive(s) for s in (None, NoOpt())], [None, None])
 
 print(f"\n通过 {PASS[0]}, 失败 {FAIL[0]}")
 sys.stdout.flush()
