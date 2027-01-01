@@ -13,14 +13,16 @@
 #   ② **上游必须记账。**"被阻断的查询不得访问上游"这条,客户端侧看不出来:阻断成功的
 #      同时仍向上游发一份,拿到的响应一模一样。唯一的证据是上游收到了什么。
 #
-#   ③ **停进程按 comm 匹配并跳过自身。**`pkill -f mosdns` 会咬到执行它的那条命令行
-#      (HANDOFF §9.13 咬了三次), 表现是 shell 自己被杀、后面的断言静默没跑。
+#   ③ **停进程只按自己记下的进程号。**`pkill -f mosdns` 会咬到执行它的那条命令行
+#      (HANDOFF §9.13 咬了三次), 表现是 shell 自己被杀、后面的断言静默没跑; 按进程名停则会
+#      把同一台机器上别的测试、模拟机正在用的 mosdns 一起停掉。
 # ─────────────────────────────────────────────────────────────────────────────
 
 ADB_ROOT="${ADB_ROOT:?adblock-lib.sh 需要 ADB_ROOT 指向仓库根}"
 ADB_UDP_PORT="${ADB_UDP_PORT:-15300}"
 ADB_DOT_PORT="${ADB_DOT_PORT:-15853}"
 ADB_UP_PORT="${ADB_UP_PORT:-15353}"
+ADB_PIDS=()          # adb_start 起的进程, adb_stop 只停这几个
 
 # 钉死版 mosdns。拿不到就**具名硬失败** —— 这一组测的是真 mosdns 的行为, 跳过等于零覆盖。
 adb_mosdns(){
@@ -80,35 +82,27 @@ adb_start(){
   local bin="$1" conf="$2" uplog="$3"
   : > "$uplog"
   python3 "$ADB_ROOT/tests/adblock_upstream.py" "$ADB_UP_PORT" 203.0.113.9 "$uplog" >/dev/null 2>&1 &
+  ADB_PIDS+=("$!")
   "$bin" start -c "$conf" >/dev/null 2>&1 &
-  local _i
+  local _i _mos=$!
+  ADB_PIDS+=("$_mos")
   for _i in $(seq 1 40); do
-    dig @127.0.0.1 -p "$ADB_UDP_PORT" +timeout=1 +tries=1 +short readycheck.adb.invalid A >/dev/null 2>&1 && return 0
+    # 应答的得是**自己起的这一个**: 端口被别人占着时, 自己这个起不来, 而 dig 照样有人答。
+    kill -0 "$_mos" 2>/dev/null || return 1
+    dig @127.0.0.1 -p "$ADB_UDP_PORT" +timeout=1 +tries=1 +short readycheck.adb.invalid A >/dev/null 2>&1 \
+      && kill -0 "$_mos" 2>/dev/null && return 0
     sleep 0.15
   done
   return 1
 }
 
-# 按 comm 匹配停进程, 显式跳过自身(§9.13)。绝不用 pkill -f。
+# 只停 adb_start 自己起的那几个, 按进程号停。以前按进程名停掉本用户**所有** mosdns, 同一台机器上
+# 别的测试或模拟机正在用的也一起没了。绝不用 pkill -f。
 adb_stop(){
-  python3 - "$ADB_UP_PORT" <<'PY'
-import os, signal, sys
-me, up = os.getpid(), sys.argv[1]
-for p in os.listdir("/proc"):
-    if not p.isdigit() or int(p) == me:
-        continue
-    try:
-        comm = open("/proc/%s/comm" % p).read().strip()
-        cmd = open("/proc/%s/cmdline" % p).read().replace("\0", " ")
-    except OSError:
-        continue
-    if comm == "mosdns" or (comm.startswith("python") and "adblock_upstream.py" in cmd and up in cmd):
-        try:
-            os.kill(int(p), signal.SIGTERM)
-        except OSError:
-            pass
-PY
-  sleep 0.3
+  local p
+  for p in ${ADB_PIDS[@]+"${ADB_PIDS[@]}"}; do kill "$p" 2>/dev/null; done
+  for p in ${ADB_PIDS[@]+"${ADB_PIDS[@]}"}; do wait "$p" 2>/dev/null; done
+  ADB_PIDS=()
 }
 
 # 查询: adb_q <域名> <类型> <udp|tcp>  → 回显 rcode

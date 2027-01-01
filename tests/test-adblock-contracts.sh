@@ -144,6 +144,16 @@ else
   bad "probe 命名空间的位置被破坏 —— DoT 证据链受影响(probe=#${pr:-无} internal=#${it:-无})"
 fi
 
+echo "══ 六、收尾只停自己起的进程 ══"
+# 同一台机器上可能还有别的测试或模拟机的 mosdns 在跑, 按进程名停会一起带走。
+cp "$(command -v sleep)" "$WORK/mosdns" && { "$WORK/mosdns" 60 & other=$!; }
+mine=("${ADB_PIDS[@]}")
+adb_stop
+left=""; for p in "${mine[@]}"; do kill -0 "$p" 2>/dev/null && left="$left $p"; done
+[[ "${#mine[@]}" == 2 && -z "$left" ]] && ok "自己起的两个进程都停了" || bad "自己起的没停干净(起了 ${#mine[@]} 个, 还在:${left:- 无})"
+if [[ "$(cat "/proc/${other:-0}/comm" 2>/dev/null)" == mosdns ]]; then ok "别人的 mosdns 还活着"; else bad "别人的 mosdns 被一起停掉了"; fi
+[[ -n "${other:-}" ]] && kill "$other" 2>/dev/null
+
 echo "─────────────────────────────────────────"
 echo "通过 $PASS, 失败 $FAIL"
 [[ "$FAIL" == 0 ]]
