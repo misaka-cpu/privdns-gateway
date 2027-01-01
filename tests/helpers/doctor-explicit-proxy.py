@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""断言 `pdg doctor --json` 里「指定域名优先级」那一项的等级(并在 warn 时要求点名未迁移)。
+"""断言 `pdg doctor --json` 里「指定域名优先级」那一项的等级(并在 warn 时要求说明配置尚未更新)。
 
 用法: doctor-explicit-proxy.py <doctor.json> <ok|warn|fail>"""
 import json
@@ -15,5 +15,5 @@ if not hit:
     sys.exit("doctor 里没有「指定域名优先级」这一项")
 if hit[0].get("level") != want:
     sys.exit("等级是 %s, 期望 %s: %s" % (hit[0].get("level"), want, hit[0].get("detail", "")[:120]))
-if want == "warn" and "未迁移" not in hit[0].get("detail", ""):
-    sys.exit("warn 了但没点名未迁移: %s" % hit[0].get("detail", "")[:120])
+if want == "warn" and "尚未更新" not in hit[0].get("detail", ""):
+    sys.exit("warn 了但没说明配置尚未更新: %s" % hit[0].get("detail", "")[:120])
