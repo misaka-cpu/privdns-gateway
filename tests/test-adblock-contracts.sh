@@ -146,12 +146,16 @@ fi
 
 echo "══ 六、收尾只停自己起的进程 ══"
 # 同一台机器上可能还有别的测试或模拟机的 mosdns 在跑, 按进程名停会一起带走。
-cp "$(command -v sleep)" "$WORK/mosdns" && { "$WORK/mosdns" 60 & other=$!; }
+# 替身用脚本, 不用改了名的 sleep: 有的系统(Ubuntu 26.04)里 sleep 是一个多合一程序, 换个名字就不认。
+printf '#!/bin/bash\nread -r -t 60 _ <> <(:)\n' > "$WORK/mosdns" && chmod 755 "$WORK/mosdns" && { "$WORK/mosdns" & other=$!; }
+other_up(){ [[ "$(sed -n 's/^Name:[[:space:]]*//p;s/^State:[[:space:]]*\(.\).*/\1/p' "/proc/${other:-0}/status" 2>/dev/null | tr '\n' ' ')" == "mosdns "[RS]" " ]]; }   # 已经退出、还没收尸的不算活着
+for _ in 1 2 3 4 5 6 7 8 9 10; do other_up && break; sleep 0.1; done
+other_up || bad "替身没起来, 下面那条比不出来"
 mine=("${ADB_PIDS[@]}")
-adb_stop
+adb_stop; sleep 0.3
 left=""; for p in "${mine[@]}"; do kill -0 "$p" 2>/dev/null && left="$left $p"; done
 [[ "${#mine[@]}" == 2 && -z "$left" ]] && ok "自己起的两个进程都停了" || bad "自己起的没停干净(起了 ${#mine[@]} 个, 还在:${left:- 无})"
-if [[ "$(cat "/proc/${other:-0}/comm" 2>/dev/null)" == mosdns ]]; then ok "别人的 mosdns 还活着"; else bad "别人的 mosdns 被一起停掉了"; fi
+if other_up; then ok "别人的 mosdns 还活着"; else bad "别人的 mosdns 被一起停掉了"; fi
 [[ -n "${other:-}" ]] && kill "$other" 2>/dev/null
 
 echo "─────────────────────────────────────────"
