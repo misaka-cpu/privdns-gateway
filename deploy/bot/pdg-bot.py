@@ -2114,12 +2114,24 @@ def _app_pick(key):
     c = load(); cur = _app_picked(c).get(key)
     rows = [[{"text": ("✓ " if t == cur else "") + t, "callback_data": f"appx:{key}:{t}"}] for t in exit_tags(c)]
     rows.append([{"text": ("" if cur else "✓ ") + "跟随默认", "callback_data": f"appx:{key}:"}])
+    ulk = _unlock_of(key)
+    if ulk:
+        rows.append([{"text": "🔓 解锁测试", "callback_data": "ulk:" + ulk}])
     rows.extend(_back_rows(APP_BACK))
     return f"📱 <b>{app[1]}</b> — 选择出口:", {"inline_keyboard": rows}
 
 
 # ── 解锁测试(判断与临时内核在 unlocktest.py; 点到才 import, 缺了它 Bot 照常起) ──
 _unlock_last = {}        # (服务键, 出口) → (结果, 地区, 日期, 时刻)。只在内存里, Bot 重启就回到「待检测」
+
+
+def _unlock_of(app):
+    """应用 → 解锁测试里对应的服务键; 没有对应的(或缺了那个模块)返回空, 选出口照常用。"""
+    try:
+        import unlocktest as ut
+    except ImportError:
+        return ""
+    return next((s[0] for s in ut.SITES if s[3] == app), "")
 
 
 def _unlock_exit(c, tag):

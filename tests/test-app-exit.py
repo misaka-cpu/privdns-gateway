@@ -280,6 +280,15 @@ text, _ = tap("appx:youtube:us")
 eq("点选: 说成功", text.startswith("✅ YouTube → <b>us</b>") and "⚠️" not in text, True)
 eq("列表页打勾", btn(tap("appx")[1])["appk:youtube"], "✓ YouTube · us")
 eq("选择页勾在 us", btn(tap("appk:youtube")[1])["appx:youtube:us"], "✓ us")
+import unlocktest  # noqa: E402
+can = {s[3]: "ulk:" + s[0] for s in unlocktest.SITES if s[3]}
+got = {k: [d for d in btn(tap("appk:" + k)[1]) if d.startswith("ulk")] for k, _, _ in bot.APPS}
+eq("能测解锁的应用: 选择页有「解锁测试」, 直达那个服务; 测不了的没有", got, {k: [can[k]] if k in can else [] for k, _, _ in bot.APPS})
+eq("两边都真的有(对照不是空对空)", (len(can) >= 5, set(can) <= {k for k, _, _ in bot.APPS}, sum(not v for v in got.values()) >= 1), (True, True, True))
+eq("按钮叫「解锁测试」", btn(tap("appk:youtube")[1])["ulk:youtube"], "🔓 解锁测试")
+_ut, sys.modules["unlocktest"] = sys.modules["unlocktest"], None      # None = import 时抛 ImportError
+eq("缺了解锁测试模块: 选择页照常, 只是没有那个按钮", [d for d in btn(tap("appk:youtube")[1]) if d.startswith("ulk")] + [btn(tap("appk:youtube")[1])["appx:youtube:us"]], ["✓ us"])
+sys.modules["unlocktest"] = _ut
 must("点名", bot.add_rule("youtube.com", "hk"))
 eq("被单独加的域名挡住: 列表页标 ⚠️、写实际出口", btn(tap("appx")[1])["appk:youtube"], "⚠️ YouTube · hk")
 text, _ = tap("appx:youtube:sg")
