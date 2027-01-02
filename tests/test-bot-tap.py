@@ -195,13 +195,6 @@ for data in ("fin:jp", "delx:us", "tgx:jp", "ero:0:jp", "tfo:on", "delrs:x", "re
     bot.handle_cb(1, 7, data, 1)
     eq(f"{data.split(':')[0]}: 动手时已经说了正在做, 做完换成结果", ([w[:4] for w in WHILE], "正在" in SCREEN[7][0]), (["⏳ 正在"], False))
 
-with contextlib.suppress(AttributeError):
-    bot._panel_close = during
-SCREEN[7] = ("上一页", [], KEY)
-WHILE.clear()
-bot.handle_cb(1, 7, "panel:off", 1)
-eq("panel:off: 动手时已经说了正在做, 做完换成结果", ([w[:4] for w in WHILE], SCREEN[7][0]), (["⏳ 正在"], "好了"))
-
 # 打字的那几样另发消息: 动手的那一刻, 最后发出去的一条得是「正在…」。
 said = lambda: [p["text"] for m, p, _ in SEEN if m == "sendMessage"]
 

@@ -11,7 +11,6 @@
 # ─────────────────────────────────────────────────────────────────────────────
 MOSDNS_VER="v5.3.4"
 MIHOMO_VER="v1.19.36"         # 流量内核: mihomo/clash.meta, sniffer.override-destination 无版本天花板, 活跃维护可更新
-ZASHBOARD_VER="v3.15.0"       # 观测面板(纯静态前端, 由 external_ui 托管; dist-no-fonts 最小、不依赖 CDN; mihomo 原生 clash 核也可托管)
 
 # ── 内网面板(方案 B)专用: 反代 + 证书签发 ──────────────────────────────────
 # Caddy 用**官方原版**(不带任何 DNS 插件)。带插件要用 xcaddy 按服务商各构建一个 46MB
@@ -24,7 +23,7 @@ CADDY_VER="v2.11.4"
 ACME_SH_VER="3.1.4"
 ACME_SH_COMMIT="3661fd86b6304115e42f43910e6dd452ab9866d6"
 
-# key = <name>-<arch>(arch: amd64 / arm64); zashboard 为纯前端, 与架构无关(单一哈希)
+# key = <name>-<arch>(arch: amd64 / arm64)
 declare -A PDG_SHA256=(
   [mosdns-amd64]="3abcc73080789eb1ccca78dab5049b85ac1e9b8f865ab60158a527b77cd72e85"
   [mosdns-arm64]="82d80a1a21606fca0bc6b65ac6f90d30cff6bb4a19a6ab6a246cf247dbb78bc0"
@@ -68,7 +67,6 @@ declare -A PDG_SHA256=(
   # 摘要相互印证; 它不构成独立的签名信任链(同一方既托管文件又给出摘要)。
   [mihomo-bin-amd64]="63e07c9ba9de49c6f5433bfeb4690a4b79e7542f1c8f50f14d708b3399fbeff9"
   [mihomo-bin-arm64]="12cbf5bb870769a50ca876c75220569ccb415e2aac1c2a0c23c289a1a5c778f5"
-  [zashboard]="403b351d3663f5fe65db053cb2f3dc980108d8f86e8c6968d56164d3452592e1"
   # Caddy 官方 release 的 caddy_<ver>_linux_<arch>.tar.gz。
   # 上游发布的校验和文件里是 **SHA-512**, 本项目统一用 SHA-256, 所以这两个值是
   # "先用上游的 SHA-512 校验下载物、确认无误之后再算出来的" —— 不是直接对一个来路

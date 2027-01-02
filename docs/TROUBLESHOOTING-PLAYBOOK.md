@@ -45,7 +45,7 @@ iOS 靠描述文件的 OnDemand「探测 `:81` 成功才启用 DoT」。
     还能看到它,说明这台机器的退役迁移没跑到 —— 运行 `sudo pdg __migrate` 清掉并重渲内核配置。
     (以前这里写的是"要么删规则、要么关掉 WLOC";WLOC 已经没有开关可关,照旧做会白折腾。)
 - 想看内核真正的求值顺序:`curl -s 127.0.0.1:9090/rules | python3 -m json.tool | head -60`(顺序即优先级;
-  面板设了 secret 就加 `-H "Authorization: Bearer <secret>"`)。
+  自己给 clash_api 设过 secret 就加 `-H "Authorization: Bearer <secret>"`)。
 
 ## bot 按钮反应慢
 - 点一次按钮 = 2 个到 Telegram 的来回,延迟下限就是本机到 `api.telegram.org` 的 RTT(物理距离,代码压不掉)。

@@ -33,8 +33,8 @@ sys.path.insert(0, "/opt/pdg-bot")
 MIHOMO_REDIR = 7893                     # mihomo redir 入口
 MRS_BEHAVIORS = ("domain", "ipcidr")
 _MRS_BEHAVIOR_BYTE = {0: "domain", 1: "ipcidr"}
-# mihomo 有路径安全限制: external-ui 等路径须在工作目录下或 SAFE_PATHS 白名单内。观测面板 UI
-# 在 /etc/sing-box/ui/dist(与 sing-box 共用), 不在 /etc/mihomo 下 → 放行, 使所有 `mihomo -t` 都认。
+# mihomo 有路径安全限制: external-ui 等路径须在工作目录下或 SAFE_PATHS 白名单内。网页观测
+# 面板已退役, 但旧快照 / 用户自己写的 clash_api 里可能还带着 /etc/sing-box/ui/dist → 继续放行。
 os.environ.setdefault("SAFE_PATHS", "/etc/sing-box/ui/dist")
 
 

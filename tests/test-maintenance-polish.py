@@ -68,16 +68,9 @@ assert '9090(panel临时内网)' in pdg and 'external_controller' in pdg, (
     "status should label a managed 0.0.0.0:9090 controller as a temporary LAN panel"
 )
 
-panel = block_after(bot, 'if data == "panel":', window=1250)
-assert "临时观测/控制面板" in panel and "断开连接" in panel, (
-    "panel copy should describe native Zashboard control capability accurately"
-)
-assert "只能观测" not in panel, "panel copy must not claim read-only behavior"
-assert 'send_plain(chat, "✅ 观测面板已开启' not in panel, (
-    "panel open flow must not leave a success message behind when sending the secret link fails"
-)
-assert "临时观测/控制面板" in install_doc and "临时观测/控制面板" in prod_doc, (
-    "install and production docs should document the temporary panel boundary"
+assert "panel:on:" not in bot, "网页观测面板已退役, 不该再有能打开它的按钮"
+assert "临时观测/控制面板" not in install_doc and "临时观测/控制面板" not in prod_doc, (
+    "安装与生产文档不该还在教人开一个已经没有的面板"
 )
 
 # 按语法边界取整个 cmd_rollback(不是定长窗口)——下面三条断言都只在这个函数体内找,

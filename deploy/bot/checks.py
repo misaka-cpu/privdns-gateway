@@ -21,7 +21,7 @@ RS_META = "/opt/pdg-bot/rulesets.json"   # 规则集元数据(与 bot 同源)
 MOSDNS_RULES_DIR = "/etc/mosdns/rules"
 UNLOCK_FILE = MOSDNS_RULES_DIR + "/unlock.txt"                # WDA 解锁清单(= 自动生成那批域名的真源)
 CUSTOM_DIRECT_FILE = MOSDNS_RULES_DIR + "/custom_direct.txt"  # 用户判直连的域名(DNS 侧就返真实 IP)
-# 面板 UI 在 /etc/sing-box/ui/dist, 不在 mihomo 工作目录下 → SAFE_PATHS 放行, 否则 `mihomo -t` 拒。
+# 旧快照 / 用户自己写的 clash_api 里可能带着 /etc/sing-box/ui/dist → SAFE_PATHS 放行, 否则 `mihomo -t` 拒。
 os.environ.setdefault("SAFE_PATHS", "/etc/sing-box/ui/dist")
 
 def _core():
@@ -1652,7 +1652,7 @@ def check_deep_dns_cn():
 def check_deep_clash():
     try:
         req = urllib.request.Request("http://127.0.0.1:9090/proxies")
-        sec = ""                                    # 观测面板开启时 clash_api 设了 secret, 本机也要带 Bearer
+        sec = ""                                    # clash_api 可能设了 secret(用户自己设的, 或旧版网页面板留下的), 本机也要带 Bearer
         try:
             sec = (json.load(open(SB)).get("experimental", {}).get("clash_api", {}) or {}).get("secret") or ""
         except Exception:  # noqa: BLE001

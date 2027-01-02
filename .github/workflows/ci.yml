@@ -893,7 +893,7 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-restore-transaction.py
 
-      - name: "观测面板回归 (zashboard 开关 + clash_api secret)"
+      - name: "网页观测面板退役: 收尾 + 旧按钮 + 备份净化"
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: python3 tests/test-panel.py
 

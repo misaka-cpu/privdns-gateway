@@ -30,9 +30,9 @@ MH="$WORK/mihomo"
 echo "[*] $("$MH" -v | head -1)"
 
 # 用 parse_link 拼各协议出站 → 写最小 config(占位但字段合法的值)
-python3 - "$ROOT" "$WORK/cfg.json" "$ZASHBOARD_VER" <<'PY'
+python3 - "$ROOT" "$WORK/cfg.json" <<'PY'
 import base64, json, sys, os, importlib.util
-root, out, zash_ver = sys.argv[1:4]
+root, out = sys.argv[1:3]
 spec = importlib.util.spec_from_file_location("b", os.path.join(root, "deploy/bot/pdg-bot.py"))
 b = importlib.util.module_from_spec(spec)
 try:
@@ -68,7 +68,7 @@ model = {"log": {"level": "error"},
          "experimental": {"clash_api": {
              "external_controller": "0.0.0.0:9090", "secret": "schema-test",
              "external_ui": "/etc/sing-box/ui/dist",
-             "external_ui_download_url": f"https://github.com/Zephyruso/zashboard/releases/download/{zash_ver}/dist-no-fonts.zip"}}}
+             "external_ui_download_url": "https://example.com/my-ui.zip"}}}
 sys.path.insert(0, os.path.join(root, "deploy/bot"))
 import sb2mihomo
 cfg, meta = sb2mihomo.singbox_to_mihomo(model, redir_port=7893)
@@ -83,4 +83,4 @@ PY
 echo "[*] mihomo -t(锁定版 $MIHOMO_VER)…"
 "$MH" -t -d "$WORK" -f "$WORK/cfg.json" \
   || fail "mihomo -t 不过: parse_link→sb2mihomo 产出的配置与锁定版 $MIHOMO_VER 不符"
-echo "✅ 各协议出站 + 面板 clash_api 经 sb2mihomo 在锁定版 mihomo $MIHOMO_VER 下校验通过"
+echo "✅ 各协议出站 + 自定义 clash_api(密钥 / 外部界面)经 sb2mihomo 在锁定版 mihomo $MIHOMO_VER 下校验通过"

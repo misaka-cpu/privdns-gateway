@@ -80,7 +80,7 @@ pdg-probe81（`:81`，只对内网卡段放行）两个平台都装：iOS 的描
 
 ## 6. 流量内核（mihomo）
 
-流量层统一使用 mihomo（clash.meta）：nft REDIRECT 入站 + redir 监听 + SNI 嗅探；提供 clash_api，可开观测面板。内核版本由 `pdg update` 随 PrivDNS Gateway 发布版指定并校验后安装。
+流量层统一使用 mihomo（clash.meta）：nft REDIRECT 入站 + redir 监听 + SNI 嗅探；提供 clash_api（只在本机，Bot 用它看连接、流量和日志）。内核版本由 `pdg update` 随 PrivDNS Gateway 发布版指定并校验后安装。
 
 内核有两种跟法，每台机器自己选（`sudo pdg kernel mode`，或 Bot「🛠 运维 → 🧬 内核」）：
 
@@ -123,7 +123,7 @@ pdg-probe81（`:81`，只对内网卡段放行）两个平台都装：iOS 的描
   - 这两页都是当场问内核，不写进磁盘，10 分钟没人点就把内容收起来。国内网站由手机直连，不经过网关，这里看不到。
 - 🔀 故障切换组：按探测延迟选择出口，并在出口不可用时切换。
 - 📱 客户端：Android 显示私密 DNS 主机名；iOS 显示 iOS 描述文件入口。两个平台都提供「📡 手机链路测试」「🌐 DoT 自定义域名」和「✈️ Telegram 出口」。
-- 🛠 运维：重启服务、更新规则库、备份/恢复、DNS 上游、TFO、观测面板、内核（跟发布 / 跟上游，见第 6 节）、手机平台。
+- 🛠 运维：重启服务、更新规则库、备份/恢复、DNS 上游、TFO、内核（跟发布 / 跟上游，见第 6 节）、手机平台。
 
 Telegram 出口（Bot 内置 SOCKS5，端口 8445）用于给手机上的 Telegram 单独指定出口，在客户端菜单里配置。
 
@@ -574,7 +574,7 @@ allow/block 在 `/etc/mosdns/rules/` 下,和其它规则集一样受 `pdg update
 | 层 | 组件 | 说明 |
 |---|---|---|
 | DNS | mosdns v5 | 按来源 IP 分支；判断顺序为强制接管集(`force_hijack`，WLOC 退役后常空) → **你指定要走出口的域名** → 国内直连 → 自动海外判断；代理域名 A 记录改写到本机、AAAA / HTTPS 置空；ECS 处理；缓存；DoT（853）；可选 GFWList 劫持模式 |
-| 流量 | mihomo（clash.meta） | nft REDIRECT 入站 + redir 监听 + SNI 嗅探。多出口故障切换；提供 clash_api（观测面板）。改配置前先校验，失败回滚 |
+| 流量 | mihomo（clash.meta） | nft REDIRECT 入站 + redir 监听 + SNI 嗅探。多出口故障切换；提供 clash_api（只在本机，给 Bot 用）。改配置前先校验，失败回滚 |
 | 管理 | Telegram Bot（Python 标准库） | 出口、分流、按应用选出口、规则集、解锁测试、测速、流量与活跃连接、备份恢复、iOS 描述文件、自定义域名；改配置前先校验，失败回滚 |
 | 链路证据 | pdg-dotwitness | 手机链路测试的 DoT 侧观测点。只在诊断会话的时间窗内记「有没有一次专门的 DoT 查询到达」，落盘的是随机标识的摘要，不含查询内容。不依赖 mosdns 的 metrics 接口 |
 | 内网面板 | Caddy（可选，方案 B） | 官方原版不带插件，只监听环回；证书由 acme.sh 走 DNS-01 签发。进程以 `pdg-lan` 身份跑，出站按 uid 白名单限死在面板表里的 `IP:端口` |
@@ -632,12 +632,9 @@ sudo nft -c -f /etc/nftables.conf && sudo systemctl reload nftables
 **配置写入统一走事务。** 出口、分流、规则集、DNS 上游、防火墙、TFO、证书、备份恢复
 等所有会改动生产配置的操作，都在一笔事务里完成：新配置先校验再写入，然后重启相关服务并确认它们
 真的起来了；任何一步不成立就整笔回滚，现网配置保持原样。进程被杀这类中断可以用
-`sudo pdg tx recover <id>` 收尾，`sudo pdg doctor` 会报出未完成的事务。一处**受控例外**：
+`sudo pdg tx recover <id>` 收尾，`sudo pdg doctor` 会报出未完成的事务。
 
-- **观测面板前端资源（zashboard）**：固定版本 + SHA256 校验 + 暂存目录 + 原子替换，属于静态
-  缓存资源，不是 DNS/分流生产配置，因此不纳入配置事务。
-
-（原先还有一处例外是「WLOC 切地点」的快路径；WLOC 已退役，那条路径随之取消。）
+（原先有两处例外：「WLOC 切地点」的快路径，和网页观测面板的前端文件。两样都已退役，例外随之取消。）
 
 ## 16. 文档
 

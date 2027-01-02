@@ -1,20 +1,17 @@
 #!/usr/bin/env python3
-"""Regression: 观测面板 (zashboard) 开关 + clash_api secret 适配。"""
+"""网页观测面板(zashboard)退役后的收尾: 旧版留下的开启态要收干净, 自定义的不许碰。"""
 import importlib.util
 import copy
 import io
 import json
 import os
-import shutil
 import sys
 import tarfile
 import tempfile
-import zipfile
 from pathlib import Path
 import tmpguard          # 一次性临时目录: 建了就登记, 退出即清
 
 ROOT = Path(__file__).resolve().parents[1]
-os.environ["PDG_VERSIONS_FILE"] = str(ROOT / "lib/versions.sh")
 spec = importlib.util.spec_from_file_location("pdg_bot", ROOT / "deploy/bot/pdg-bot.py")
 bot = importlib.util.module_from_spec(spec)
 assert spec.loader is not None
@@ -39,326 +36,129 @@ bot.clash_get("/version")
 assert cap["auth"] == "Bearer S3CR3T", ("有 secret 应带 Bearer", cap["auth"])
 print("[OK]   clash_get 按 secret 带/不带 Bearer")
 
-# ── zashboard 版本/哈希只从 lib/versions.sh 读取 ─────────────────────────────
-versions = (ROOT / "lib/versions.sh").read_text(encoding="utf-8")
-assert bot.ZASHBOARD_VER == "v3.15.0" and bot.ZASHBOARD_VER in versions
-assert bot.ZASH_SHA in versions
-assert bot.ZASH_URL.endswith(f"/{bot.ZASHBOARD_VER}/dist-no-fonts.zip")
-print("[OK]   zashboard 版本与 SHA 来自统一版本清单")
+# ── 三种归属: 关闭 / 本项目开启 / 用户自定义 ─────────────────────────────────
+ZIP = "https://github.com/Zephyruso/zashboard/releases/download/v3.15.0/dist-no-fonts.zip"
+def on_cfg(url=ZIP):
+    api = {"external_controller": "0.0.0.0:9090", "secret": "S3", "external_ui": bot.UI_DIST}
+    if url:
+        api["external_ui_download_url"] = url
+    return {"experimental": {"clash_api": api}}
+OFF = {"experimental": {"clash_api": {"external_controller": "127.0.0.1:9090"}}}
+custom_start = {"experimental": {"clash_api": {
+    "external_controller": "0.0.0.0:9999", "secret": "KEEP", "external_ui": "/srv/ui"}}}
+assert bot._panel_state(OFF) == "off" and bot._panel_state(custom_start) == "custom"
+assert bot._panel_state(on_cfg()) == "on" and bot._panel_state(on_cfg("")) == "on", "更早的版本没写下载地址, 也算本项目的"
+assert bot._panel_state(on_cfg(ZIP.replace("v3.15.0", "v3.10.0"))) == "on", "旧版本号写出来的也要能收回"
+assert bot._panel_state(on_cfg("https://example.com/ui.zip")) == "custom"
+print("[OK]   认得出本项目写的开启态(含更早的形态), 别的一律算自定义")
 
-# ── set_panel(on): clash_api 改 0.0.0.0 + secret + external_ui, 生成一键链接 ──
-_REAL_ENSURE = bot._ensure_zashboard        # 存真函数, 供后面 SHA 校验用例
-bot._ensure_zashboard = lambda: (True, "")
-bot._panel_cidr = lambda: "172.22.0.0/16"
-_REAL_FW = bot._panel_firewall              # 存真函数, 供后面 firewall 用例
-fw = []
-bot._panel_firewall = lambda on, cidr: (fw.append((on, cidr)), (True, ""))[1]
-bot._server_ip = lambda: "203.0.113.9"
-cfg = {"experimental": {"clash_api": {"external_controller": "127.0.0.1:9090"}}}
-def fake_apply(mod):
-    mod(cfg); return True, ""
-bot.load = lambda: cfg
-bot.apply_sb = fake_apply
-
-ok, link = bot.set_panel(True)
-assert ok, link
-api = cfg["experimental"]["clash_api"]
-assert api["external_controller"] == "0.0.0.0:9090", api
-assert api["external_ui"] == bot.UI_DIST
-assert api["external_ui_download_url"] == bot.ZASH_URL
-sec = api["secret"]; assert sec and len(sec) >= 16
-assert link == f"http://203.0.113.9:9090/ui/#/setup?hostname=203.0.113.9&port=9090&secret={sec}", link
-assert bot._panel_on(cfg) is True
-assert fw and fw[-1] == (True, "172.22.0.0/16"), "应放行内网卡段 → 9090"
-print("[OK]   set_panel(on): clash_api 0.0.0.0+secret+external_ui + 一键链接 + 放行内网 9090")
-
-# ── set_panel(off): 收回 127.0.0.1, 去掉 secret/external_ui, 撤防火墙 ──────────
-ok, msg = bot.set_panel(False)
-assert ok, msg
-api = cfg["experimental"]["clash_api"]
-assert api["external_controller"] == "127.0.0.1:9090"
-assert "secret" not in api and "external_ui" not in api and "external_ui_download_url" not in api
-assert bot._panel_on(cfg) is False
-assert fw[-1] == (False, "172.22.0.0/16"), "应撤销 9090 放行"
-print("[OK]   set_panel(off): 收回 127.0.0.1 + 去 secret/external_ui + 撤放行")
-
-# ── 无内网段 → 拒绝开启(不裸奔) ──────────────────────────────────────────────
-bot._panel_cidr = lambda: ""
-ok, err = bot.set_panel(True)
-assert not ok and "内网" in err, ("无内网段应拒绝", ok, err)
-print("[OK]   读不到内网卡段 → 拒绝开启")
-
-# ── _ensure_zashboard: SHA256 不符 → 拒绝(供应链校验)────────────────────────
-bot._ensure_zashboard = _REAL_ENSURE        # 恢复真函数
-bot._fetch_bytes = lambda url: b"not-a-real-zashboard-zip"
-bot.UI_DIR = tmpguard.mkdtemp(); bot.UI_DIST = os.path.join(bot.UI_DIR, "dist")
-ok, err = bot._ensure_zashboard()
-assert not ok and "SHA256" in err, ("SHA 不符应拒绝", ok, err)
-print("[OK]   zashboard SHA256 不符 → 拒绝安装")
-
-# ── 已安装 UI 有指纹；内容被替换后恢复固定版本 ───────────────────────────────
-old_pin = (bot.ZASHBOARD_VER, bot.ZASH_SHA, bot.ZASH_URL, bot.UI_DIR, bot.UI_DIST)
-with tempfile.TemporaryDirectory() as td:
-    raw = io.BytesIO()
-    with zipfile.ZipFile(raw, "w") as z:
-        z.writestr("dist/index.html", "fixed-index")
-        z.writestr("dist/assets/app.js", "fixed-js")
-    archive = raw.getvalue()
-    bot.ZASHBOARD_VER = "v-test"
-    bot.ZASH_SHA = bot.hashlib.sha256(archive).hexdigest()
-    bot.ZASH_URL = "https://example.invalid/v-test/dist-no-fonts.zip"
-    bot.UI_DIR = td
-    bot.UI_DIST = os.path.join(td, "dist")
-    bot.UI_META = os.path.join(td, ".pdg-zashboard.json")
-    fetched = []
-    bot._fetch_bytes = lambda url: (fetched.append(url), archive)[1]
-    ok, err = bot._ensure_zashboard()
-    assert ok, err
-    assert os.path.exists(bot.UI_META), "安装后应记录受管 UI 指纹"
-    Path(bot.UI_DIST, "index.html").write_text("tampered", encoding="utf-8")
-    ok, err = bot._ensure_zashboard()
-    assert ok, err
-    assert Path(bot.UI_DIST, "index.html").read_text(encoding="utf-8") == "fixed-index"
-    assert len(fetched) == 2, "UI 内容被替换后应重新下载已验证版本"
-    shutil.rmtree(bot.UI_DIST)
-    Path(bot.UI_DIST).write_text("replaced-by-file", encoding="utf-8")
-    ok, err = bot._ensure_zashboard()
-    assert ok, err
-    assert Path(bot.UI_DIST, "index.html").read_text(encoding="utf-8") == "fixed-index"
-    assert not os.path.lexists(bot.UI_DIST + ".pdg-old"), "修复后不应遗留文件或符号链接"
-    assert len(fetched) == 3
-bot.ZASHBOARD_VER, bot.ZASH_SHA, bot.ZASH_URL, bot.UI_DIR, bot.UI_DIST = old_pin
-bot.UI_META = os.path.join(bot.UI_DIR, ".pdg-zashboard.json")
-print("[OK]   zashboard 内容指纹不符 → 恢复固定版本")
-
-# ── 配置归属：自定义 clash_api 绝不接管 ─────────────────────────────────────
-bot._ensure_zashboard = lambda: (True, "")
-bot._panel_cidr = lambda: "172.22.0.0/16"
-owner_fw = []
-bot._panel_firewall = lambda on, cidr: (owner_fw.append((on, cidr)), (True, ""))[1]
-custom = {"experimental": {"clash_api": {
-    "external_controller": "0.0.0.0:9999", "secret": "KEEP",
-    "external_ui": "/srv/user-ui"}}}
-before = copy.deepcopy(custom)
-applies = []
-def apply_custom(mod):
-    applies.append(True); mod(custom); return True, ""
-bot.load = lambda: custom
-bot.apply_sb = apply_custom
-ok, err = bot.set_panel(True)
-assert not ok and "自定义" in err, (ok, err)
-assert custom == before and not applies and not owner_fw
-ok, err = bot.set_panel(False)
-assert not ok and "自定义" in err, (ok, err)
-assert custom == before and not applies and not owner_fw
-print("[OK]   自定义 clash_api 开/关均拒绝且保持原样")
-
-# 升级清单后，旧版本由本项目写入的 download_url 仍属于受管态，必须可收回。
-old_managed = {"experimental": {"clash_api": {
-    "external_controller": "0.0.0.0:9090", "secret": "OLD",
-    "external_ui": bot.UI_DIST,
-    "external_ui_download_url": "https://github.com/Zephyruso/zashboard/releases/download/v3.14.0/dist-no-fonts.zip"}}}
-assert bot._panel_state(old_managed) == "on"
-assert bot._panel_sanitize_config(old_managed) is True
-assert old_managed["experimental"]["clash_api"] == {"external_controller": "127.0.0.1:9090"}
-print("[OK]   升级后仍识别并收回旧版本受管面板")
-
-# 预检后到 apply_sb 真正读配置之间若被改成自定义，必须二次校验且不覆盖。
-prechecked_off = {"experimental": {"clash_api": {"external_controller": "127.0.0.1:9090"}}}
-race_custom = copy.deepcopy(before)
-race_before = copy.deepcopy(race_custom)
-bot.load = lambda: prechecked_off
-def race_apply(mod):
-    try:
-        mod(race_custom)
-    except Exception as e:
-        return False, type(e).__name__
-    return True, ""
-bot.apply_sb = race_apply
-bot._panel_firewall = lambda on, cidr: (True, "")
-ok, err = bot.set_panel(True)
-assert not ok and race_custom == race_before, (ok, err, race_custom)
-
-prechecked_on = {"experimental": {"clash_api": {
-    "external_controller": "0.0.0.0:9090", "secret": "S",
-    "external_ui": bot.UI_DIST, "external_ui_download_url": bot.ZASH_URL}}}
-race_custom = copy.deepcopy(before); race_before = copy.deepcopy(race_custom)
-bot.load = lambda: prechecked_on
-ok, err = bot.set_panel(False)
-assert not ok and race_custom == race_before, (ok, err, race_custom)
-print("[OK]   apply_sb 锁内二次校验配置归属，竞态下不覆盖自定义配置")
-
-# ── 防火墙开启失败：配置必须回滚到关闭态 ────────────────────────────────────
-cfg_fail = {"experimental": {"clash_api": {"external_controller": "127.0.0.1:9090"}}}
-bot.load = lambda: cfg_fail
-bot.apply_sb = lambda mod: (mod(cfg_fail), (True, ""))[1]
-fw_fail_calls = []
-def fail_open_fw(on, cidr):
-    fw_fail_calls.append((on, cidr))
-    return (False, "nft insert 失败") if on else (True, "")
-bot._panel_firewall = fail_open_fw
-ok, err = bot.set_panel(True)
-assert not ok and "防火墙" in err, (ok, err)
-assert cfg_fail["experimental"]["clash_api"] == {"external_controller": "127.0.0.1:9090"}
-assert [x[0] for x in fw_fail_calls] == [True, False], fw_fail_calls
-print("[OK]   防火墙失败 → 开启失败并回滚 clash_api")
-
-# ── 定时自动关闭: arm 排定时器 + 记链接; autoclose 关面板+删链接 ──────────────
-# 让 set_panel 走前面的 mock(可开可关), _ensure/cidr/firewall/server_ip 已 mock
-bot._ensure_zashboard = lambda: (True, "")
-bot._panel_cidr = lambda: "172.22.0.0/16"
-bot._panel_firewall = lambda on, cidr: (True, "")
-cfg2 = {"experimental": {"clash_api": {"external_controller": "127.0.0.1:9090"}}}
-bot.load = lambda: cfg2
-bot.apply_sb = lambda mod: (mod(cfg2), (True, ""))[1]
-deleted = []
-bot.delete_message = lambda ch, m: deleted.append((ch, m))
-sent2 = []
-bot.send_plain = lambda ch, t: sent2.append(t)
-
-bot.set_panel(True)
-bot._panel_arm(42, 999, 0.05)                    # 50ms 后自动关
-assert bot._panel_link == (42, 999) and bot._panel_timer is not None, "arm 应记链接+排定时器"
-assert bot._panel_on(cfg2) is True
-import time as _t; _t.sleep(0.2)                 # 等定时器触发
-assert bot._panel_on(cfg2) is False, "到时应自动关面板"
-assert (42, 999) in deleted, "到时应删掉含密钥的链接消息"
-assert bot._panel_link is None and bot._panel_timer is None
-print("[OK]   定时到期: 自动关面板 + 删链接消息")
-
-# 手动关也删链接 + 取消定时器
-bot.set_panel(True); bot._panel_arm(7, 555, 3600)
-ok, msg = bot._panel_close(7)
-assert ok, msg
-assert bot._panel_timer is None and bot._panel_link is None and (7, 555) in deleted
-print("[OK]   手动关: 取消定时器 + 删链接消息")
-
-# ── _panel_firewall: off 只删(供启动兜底清残留放行), on 删旧+加 ────────────────
-bot._panel_firewall = _REAL_FW              # 恢复真函数
-calls = []
 class _R:
-    def __init__(s, out="", rc=0, err=""):
-        s.stdout = out; s.returncode = rc; s.stderr = err
-rules = ['ip saddr 172.22.0.0/16 tcp dport 9090 accept comment "pdg-panel" # handle 15']
-def fake_sh(cmd):
-    calls.append(cmd)
-    if len(cmd) > 1 and cmd[1] == "-a":
-        return _R("\n".join(rules) + ("\n" if rules else ""))
-    if "delete" in cmd:
-        rules.clear(); return _R()
-    if "insert" in cmd:
-        rules[:] = ['ip saddr 172.22.0.0/16 tcp dport 9090 accept comment "pdg-panel" # handle 16']
-    return _R("")
-bot.sh = fake_sh
-calls.clear(); ok, err = bot._panel_firewall(False, "172.22.0.0/16")
-assert ok, err
-assert any(c[:4] == ["nft", "delete", "rule", "inet"] and "15" in c for c in calls), "off 应按 handle 删残留规则"
-assert not any("insert" in c for c in calls), "off 不应 insert"
-calls.clear(); ok, err = bot._panel_firewall(True, "172.22.0.0/16")
-assert ok, err
-assert any("insert" in c for c in calls), "on 应 insert 放行规则"
-bot.sh = lambda cmd: (_R("", 1, "insert failed") if "insert" in cmd else _R(""))
-ok, err = bot._panel_firewall(True, "172.22.0.0/16")
-assert not ok and "insert" in err
-bot.sh = lambda cmd: (_ for _ in ()).throw(TimeoutError("nft timeout"))
-ok, err = bot._panel_firewall(True, "172.22.0.0/16")
-assert not ok and "TimeoutError" in err
-print("[OK]   _panel_firewall: off 只删残留 / on 删旧+加(启动兜底可清 config-off 的残留放行)")
+    def __init__(self, out="", rc=0, err=""):
+        self.stdout, self.returncode, self.stderr = out, rc, err
 
-# ── 链接发送失败：立即关闭；关闭也失败则保留自动重试 ─────────────────────────
-real_set_panel = bot.set_panel
-real_schedule_retry = bot._panel_schedule_retry
-panel_calls = []
-bot.send_get_mid = lambda chat, text: None
-bot.set_panel = lambda on: (panel_calls.append(on), (True, "closed"))[1]
-ok, err = bot._panel_publish(9, "secret-link", 600)
-assert not ok and panel_calls == [False], (ok, err, panel_calls)
-retry_calls = []
-bot.set_panel = lambda on: (False, "close failed")
-bot._panel_schedule_retry = lambda chat=None: retry_calls.append(chat)
-ok, err = bot._panel_publish(9, "secret-link", 600)
-assert not ok and retry_calls == [9] and "关闭失败" in err
-bot._panel_schedule_retry = real_schedule_retry
-print("[OK]   链接发送失败 → 立即关闭；关闭失败 → 自动重试")
-
-sent_link_text = []
-bot.send_get_mid = lambda chat, text: (sent_link_text.append(text), 88)[1]
-ok, err = bot._panel_publish(9, "secret-link", 0)
-assert ok and "临时观测/控制面板" in sent_link_text[0] and "secret-link" in sent_link_text[0]
-bot._panel_clear_state()
-print("[OK]   成功说明与密钥链接同属一条可自动删除消息")
-
-# ── 计时器代号：重开删旧链接，过期回调不能关新会话 ─────────────────────────
+# ── 启动收尾 ────────────────────────────────────────────────────────────────
 class FakeTimer:
     made = []
     def __init__(self, interval, function, args=()):
-        self.interval = interval; self.function = function; self.args = args
-        self.cancelled = False; self.started = False
-        self.__class__.made.append(self)
+        self.interval, self.function, self.args, self.started = interval, function, args, False
+        FakeTimer.made.append(self)
     def start(self): self.started = True
-    def cancel(self): self.cancelled = True
-    def fire(self): self.function(*self.args)
-
 bot.threading.Timer = FakeTimer
-bot._panel_timer = None; bot._panel_link = None; bot._panel_generation = 0; bot._panel_chat = None
-deleted.clear(); FakeTimer.made.clear(); panel_calls.clear()
-bot.delete_message = lambda ch, m: deleted.append((ch, m))
-bot.set_panel = lambda on: (panel_calls.append(on), (True, "closed"))[1]
-bot._panel_arm(1, 101, 10); old_timer = FakeTimer.made[-1]
-bot._panel_arm(2, 202, 20)
-assert (1, 101) in deleted, "重新开启应删除旧的含密钥链接"
-old_timer.fire()                                  # 模拟 cancel 时回调已开始
-assert panel_calls == [], "过期计时器不能关闭新面板"
-assert bot._panel_link == (2, 202), "过期计时器不能删除新链接"
-print("[OK]   会话代号隔离旧计时器；重新开启删除旧链接")
+box = tmpguard.mkdtemp()
+bot.UI_DIR = os.path.join(box, "ui"); bot.UI_DIST = os.path.join(bot.UI_DIR, "dist")
+bot.UI_META = os.path.join(bot.UI_DIR, ".pdg-zashboard.json"); bot.MIHOMO_CFG = os.path.join(box, "config.yaml")
+RULE = 'ip saddr 172.22.0.0/16 tcp dport 9090 accept comment "pdg-panel" # handle %d'
+OTHER = 'ip saddr 172.22.0.0/16 tcp dport { 443, 853 } accept # handle 7'
+fw = {"rules": [], "del_rc": 0, "list_rc": 0, "cmds": []}
+def fake_nft(cmd):
+    fw["cmds"].append(cmd)
+    if "delete" in cmd:
+        if fw["del_rc"] == 0:
+            fw["rules"] = [r for r in fw["rules"] if not r.endswith("handle " + cmd[-1])]
+        return _R("", fw["del_rc"], "nope" if fw["del_rc"] else "")
+    return _R("\n".join(fw["rules"]), fw["list_rc"], "no table" if fw["list_rc"] else "")
+bot.sh = fake_nft
+def put_ui():
+    os.makedirs(os.path.join(bot.UI_DIST, "assets"), exist_ok=True)
+    for rel, body in (("index.html", "<html>"), ("assets/a.js", "x=1")):
+        Path(bot.UI_DIST, rel).write_text(body, encoding="utf-8")
+    Path(bot.UI_META).write_text(json.dumps({"version": "v3.15.0", "tree_sha256": bot._ui_fingerprint(bot.UI_DIST)}), encoding="utf-8")
+def scene(cfg, rules=(), yaml="external-controller: 127.0.0.1:9090\n", apply_ok=True):
+    st = {"cfg": copy.deepcopy(cfg), "applied": 0}
+    def apply(mod):
+        st["applied"] += 1
+        if not st["ok"]:
+            return False, "内核没起来"
+        mod(st["cfg"])
+        Path(bot.MIHOMO_CFG).write_text("external-controller: 127.0.0.1:9090\n", encoding="utf-8")
+        return True, ""
+    st["ok"] = apply_ok
+    bot.load = lambda: st["cfg"]; bot.apply_sb = apply
+    Path(bot.MIHOMO_CFG).write_text(yaml, encoding="utf-8")
+    fw.update(rules=list(rules), del_rc=0, list_rc=0, cmds=[]); FakeTimer.made.clear()
+    return st
 
-# 自动关闭失败保留链接并安排短间隔重试
-bot._panel_clear_state(); deleted.clear(); FakeTimer.made.clear()
-bot.set_panel = lambda on: (False, "close failed")
-bot._panel_arm(3, 303, 10); due = FakeTimer.made[-1]
-due.fire()
-assert bot._panel_link == (3, 303), "关闭失败不能删除仍可能有效的链接状态"
-assert bot._panel_timer is not None and bot._panel_timer is not due, "关闭失败应安排重试"
-print("[OK]   自动关闭失败 → 保留状态并安排重试")
+put_ui()
+st = scene(on_cfg(), [OTHER, RULE % 15, RULE % 16], "external-controller: 0.0.0.0:9090\nsecret: S3\n")
+assert bot._panel_retire() is True and st["applied"] == 1 and st["cfg"] == OFF, st
+assert fw["rules"] == [OTHER], "只删 pdg-panel 那几条, 别的放行不能动"
+assert not os.path.exists(bot.UI_DIR) and not FakeTimer.made
+print("[OK]   升级时面板还开着 → 收回本机 + 撤放行 + 删网页文件")
 
-# 手动关闭失败也不能先取消保障
-bot._panel_clear_state(); FakeTimer.made.clear()
-bot._panel_arm(4, 404, 600); original_timer = bot._panel_timer
-close_calls = []
-bot.set_panel = lambda on: (close_calls.append(on), (False, "close failed"))[1]
-ok, err = bot._panel_close(4)
-assert not ok and bot._panel_link == (4, 404) and bot._panel_timer is not None
-assert original_timer.cancelled and bot._panel_timer.interval == bot.PANEL_RETRY_SECONDS
-original_timer.fire()                            # 模拟 cancel 时旧回调已经启动
-assert close_calls == [False], "被替换的旧计时器即使已启动也不能再次关闭"
-print("[OK]   手动关闭失败 → 保留链接并补自动重试")
+st = scene(OFF, [OTHER])
+assert bot._panel_retire() is True and st["applied"] == 0 and len(fw["cmds"]) == 1 and fw["rules"] == [OTHER]
+print("[OK]   没开过面板的机器: 什么都不改, 不重启内核")
 
-# 启动清理：自定义配置不动；受管面板关闭失败会重试
-custom_start = {"experimental": {"clash_api": {
-    "external_controller": "0.0.0.0:9999", "secret": "KEEP", "external_ui": "/srv/ui"}}}
-startup_calls = []
-bot.load = lambda: custom_start
-bot.set_panel = lambda on: (startup_calls.append(on), (True, ""))[1]
-bot._panel_firewall = lambda on, cidr: (startup_calls.append((on, cidr)), (True, ""))[1]
-ok, err = bot._panel_startup_cleanup()
-assert not ok and "自定义" in err and startup_calls == []
+st = scene(OFF, [OTHER], "external-controller: 0.0.0.0:9090\nsecret: S3\nexternal-ui: /etc/sing-box/ui/dist\n")
+assert bot._panel_retire() is True and st["applied"] == 1 and "0.0.0.0" not in Path(bot.MIHOMO_CFG).read_text()
+print("[OK]   模型是关的、内核那份还开着(旧快照回滚回来的) → 重渲收回")
 
-managed_start = {"experimental": {"clash_api": {
-    "external_controller": "0.0.0.0:9090", "secret": "S",
-    "external_ui": bot.UI_DIST, "external_ui_download_url": bot.ZASH_URL}}}
-bot.load = lambda: managed_start
-bot.set_panel = lambda on: (False, "close failed")
-retry_calls.clear(); bot._panel_schedule_retry = lambda chat=None: retry_calls.append(chat)
-ok, err = bot._panel_startup_cleanup()
-assert not ok and retry_calls == [None]
-print("[OK]   启动清理尊重配置归属并检查关闭结果")
+put_ui(); st = scene(custom_start, [OTHER, RULE % 15], "external-controller: 0.0.0.0:9090\n")
+assert bot._panel_retire() is True and st["applied"] == 0 and st["cfg"] == custom_start
+assert not fw["cmds"] and os.path.isfile(os.path.join(bot.UI_DIST, "index.html")) and not FakeTimer.made
+print("[OK]   自定义 clash_api: 配置、防火墙、文件都不碰")
 
-bot.set_panel = real_set_panel
+# 读模型时还是本项目的, 到真正改的时候已经被人改成自定义 → 锁内那次复核必须拦下
+try:
+    bot._panel_close_config(copy.deepcopy(custom_start)); raise AssertionError("应当中止")
+except bot._PanelOwnershipError:
+    print("[OK]   锁内复核归属, 不覆盖刚被改成自定义的配置")
+
+put_ui(); st = scene(on_cfg(), [RULE % 15], apply_ok=False)
+assert bot._panel_retire() is False and fw["rules"] == [RULE % 15] and os.path.exists(bot.UI_DIST)
+t = FakeTimer.made[-1]
+assert t.started and t.daemon and t.interval == bot.PANEL_RETRY_SECONDS and len(FakeTimer.made) == 1
+st["ok"] = True; fw["del_rc"] = 1; t.function(*t.args)
+assert st["cfg"] == OFF and len(FakeTimer.made) == 2, "配置收回了、放行没撤掉 → 还得再试"
+def nft_boom(cmd): raise TimeoutError("nft")
+bot.sh = nft_boom; t = FakeTimer.made[-1]; t.function(*t.args)
+assert len(FakeTimer.made) == 3, "nft 直接抛异常也算没收成, 照样再试"
+bot.sh = fake_nft; fw["del_rc"] = 0; t = FakeTimer.made[-1]; t.function(*t.args)
+assert not fw["rules"] and not os.path.exists(bot.UI_DIR) and len(FakeTimer.made) == 3, "收干净了就不再排"
+print("[OK]   没收成 → 每 60 秒再试, 收干净就停")
+
+scene(OFF); fw["list_rc"] = 1
+assert bot._panel_retire() is False and not FakeTimer.made
+def boom(): raise ValueError("bad json")
+scene(OFF); bot.load = boom
+assert bot._panel_retire() is False and not FakeTimer.made
+print("[OK]   没开过面板的机器读不到防火墙 / 配置: 记一行日志, 不反复重试, 不拦 bot 启动")
+
+put_ui(); Path(bot.UI_DIST, "index.html").write_text("mine", encoding="utf-8"); scene(OFF)
+assert bot._panel_retire() is True and Path(bot.UI_DIST, "index.html").read_text() == "mine"
+put_ui(); Path(bot.UI_DIR, "note").write_text("x", encoding="utf-8"); scene(OFF)
+assert bot._panel_retire() is True and os.listdir(bot.UI_DIR) == ["note"]
+os.unlink(os.path.join(bot.UI_DIR, "note")); put_ui(); scene(on_cfg()); real_rm = bot.shutil.rmtree
+def rm_boom(*a, **k): raise PermissionError("ro")
+bot.shutil.rmtree = rm_boom
+assert bot._panel_retire() is True and not FakeTimer.made, "几个静态文件删不掉, 不为它每分钟重试"
+bot.shutil.rmtree = real_rm
+print("[OK]   网页文件被换过就留着; 目录里有别的东西就只删自己的")
 
 # ── 备份/恢复净化项目临时面板状态；自定义配置保持原样 ───────────────────────
 managed = {"experimental": {"clash_api": {
     "external_controller": "0.0.0.0:9090", "secret": "TEMP",
-    "external_ui": bot.UI_DIST, "external_ui_download_url": bot.ZASH_URL}},
+    "external_ui": bot.UI_DIST, "external_ui_download_url": ZIP}},
     "route": {"rules": []}}
 san = copy.deepcopy(managed)
 assert bot._panel_sanitize_config(san) is True
@@ -431,15 +231,26 @@ with tempfile.TemporaryDirectory() as td:
     assert restored["experimental"]["clash_api"] == {"external_controller": "127.0.0.1:9090"}
 print("[OK]   备份与恢复均净化受管面板；自定义配置不动")
 
-# ── 菜单/回调接线 ────────────────────────────────────────────────────────────
+# ── 菜单 / 旧按钮 ────────────────────────────────────────────────────────────
 src = (ROOT / "deploy/bot/pdg-bot.py").read_text(encoding="utf-8")
-assert '"callback_data": "panel"' in src, "运维菜单应有观测面板入口"
-for cb in ('if data == "panel":', 'if data.startswith("panel:on:"):', 'if data == "panel:off":'):
-    assert cb in src, f"缺回调 {cb}"
-for token in ('"panel:on:10"', '"panel:on:30"', '"panel:on:0"'):
-    assert token in src, f"缺时长按钮 {token}"
-assert "_panel_publish(chat, res" in src and "_panel_startup_cleanup()" in src, "缺安全发链接 / 启动兜底调用"
-print("[OK]   运维菜单 + 时长按钮 + 回调接线 + 启动兜底(含清残留放行)")
+ops = json.dumps(bot._nav("ops")[1], ensure_ascii=False)
+assert "观测面板" not in ops and '"panel' not in ops, "运维菜单里不该再有这个入口"
+assert '"krn"' in ops and '"plat"' in ops, "同一行的内核 / 手机平台不能跟着丢"
+pages = []
+bot.edit = lambda chat, mid, text, kb=None: pages.append((text, json.dumps(kb, ensure_ascii=False)))
+bot.apply_sb = lambda mod: (_ for _ in ()).throw(AssertionError("点旧按钮不能动配置"))
+for data in ("panel", "panel:on:10", "panel:on:30", "panel:on:0", "panel:off"):
+    pages.clear(); bot.handle_cb(1, 2, data)
+    assert len(pages) == 1 and "已移除" in pages[0][0], (data, pages)
+    assert '"conn"' in pages[0][1] and '"klog"' in pages[0][1], "要给出新的去处"
+print("[OK]   菜单入口已撤; 旧消息里的五种按钮都答复去哪看, 不动配置")
+
+body = src.split("\ndef main():", 1)[1]
+assert body.index("_panel_retire()") < body.index('post("getUpdates"'), "收尾要在开始收消息之前"
+for gone in ("_ensure_zashboard", "ZASH_SHA", "dist-no-fonts.zip\"", "def set_panel", '"insert", "rule", "inet", "pdg", "input", "ip"'):
+    assert gone not in src, "开面板那条路没拆干净: " + gone
+assert "zashboard" not in (ROOT / "lib/versions.sh").read_text(encoding="utf-8").lower(), "版本清单里还钉着它"
+print("[OK]   启动先收尾; 下载 / 开启 / 放行的代码与版本钉值都没了")
 
 # ── test_exits: mihomo 下 direct 出口(jp)映射到内建 DIRECT 查延迟(修 "❌ jp 超时/不通") ──
 _qpaths = []
