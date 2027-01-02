@@ -415,9 +415,11 @@ _lan_cert(){
   [[ "$_issue_rc" == 0 ]] || echo "  (acme.sh 说这次不用续期 —— 库里那张还有效, 继续装到位)"
   # 装**一次**, 用主域名: 按域名逐个 --install-cert 会对除第一个之外的全部失败(它们没有各自的证书
   # 目录) —— 真机上踩过, 7 个面板只装上 1 个, 而命令还报"证书已就位"。
+  # 重启反代只在它启用着的时候做: 第一次签发排在 enable 之前, 那时还没有这个服务, 一律重启就必然失败,
+  # 整条命令跟着报"装不到"; 停用着的则会被这一句重新拉起来 —— 续期时跑的也是这里记下的这一句。
   if ! "$ACME_HOME/acme.sh" --home "$ACME_HOME/data" --install-cert -d "$primary" --ecc \
         --fullchain-file "$LAN_CERT_DIR/panel.crt" --key-file "$LAN_CERT_DIR/panel.key" \
-        --reloadcmd "systemctl restart pdg-lan"; then
+        --reloadcmd "! systemctl is-enabled --quiet pdg-lan 2>/dev/null || systemctl restart pdg-lan"; then
     c_y "❌ 证书装不到 $LAN_CERT_DIR/panel.* —— 上面是 acme.sh 给的原因。"
     return 1
   fi

@@ -36,7 +36,7 @@ echo "acme.sh $*" >> "$FX_CALLS"
 data="$2"; shift 2; act="$1"; shift; doms=(); force=""; kl=""
 while [[ $# -gt 0 ]]; do case "$1" in
   -d) doms+=("$2"); shift;; --keylength) kl="$2"; shift;; --force) force=1;;
-  --fullchain-file) fc="$2"; shift;; --key-file) kf="$2"; shift;; esac; shift; done
+  --fullchain-file) fc="$2"; shift;; --key-file) kf="$2"; shift;; --reloadcmd) rl="$2"; shift;; esac; shift; done
 d="$data/${doms[0]}_ecc"; key="$d/${doms[0]}.key"; mkdir -p "$d"
 case "$act" in
   --issue)
@@ -49,10 +49,22 @@ case "$act" in
     printf -v san 'DNS:%s,' "${doms[@]}"
     openssl req -x509 -key "$key" -out "$d/fullchain.cer" -days 90 -subj /CN=t -addext "subjectAltName=${san%,}" 2>/dev/null
     echo issued >> "$FX_ROOT/issued";;
-  --install-cert) cat "$d/fullchain.cer" > "$fc"; cat "$key" > "$kf";;
+  # 照真的: 文件先装好, 再跑 reloadcmd; 它失败整条就失败
+  --install-cert) cat "$d/fullchain.cer" > "$fc"; cat "$key" > "$kf"; [[ -z "${rl:-}" ]] || eval "$rl" || { echo "Reload error for: ${doms[0]}"; exit 1; };;
 esac
 STUB
 chmod 755 "$ACME_HOME/acme.sh"
+# 反代的三种现状: 还没有这个服务 / 停用着 / 启用着。没有的服务照真的答: is-enabled 非 0, restart 得 5
+mv "$W/bin/systemctl" "$W/bin/systemctl.fx"
+cat > "$W/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+if [[ -e "$FX_ROOT/state/no-unit" || -e "$FX_ROOT/state/off" ]]; then
+  [[ "$1" == is-enabled ]] && { echo "systemctl $*" >> "$FX_CALLS"; exit 1; }
+  [[ -e "$FX_ROOT/state/no-unit" && "$1" == restart ]] && { echo "systemctl $*" >> "$FX_CALLS"; echo "Unit pdg-lan.service not found." >&2; exit 5; }
+fi
+exec "$(dirname "$0")/systemctl.fx" "$@"
+STUB
+chmod 755 "$W/bin/systemctl"
 run(){ ( set +e
   # shellcheck source=/dev/null
   source "$C"; _lan_cert dns_cf ) > "$WORK/out" 2>&1; rc=$?; out="$(cat "$WORK/out")"; cat "$WORK/out" >> "$WORK/run.log"; }
@@ -70,6 +82,13 @@ old256(){ # 旧机器的样子: 两个面板, 库里与装着的都是 ec-256
 echo "══ 1. 第一次签发 ══"
 fresh; panels a b; run
 is "签成: rc / 域名 / 配对 / 不带 --force" "$rc $(sans)$(pair) $(calls '--issue.*--force')" "0 a.lan.test b.lan.test 配对 0"
+is "反代启用着: 装好就重启它一次" "$(calls '^systemctl restart pdg-lan')" 1
+fresh; panels a b; touch "$W/state/no-unit"; run
+is "还没有反代服务(README 的次序: 先签证书再 enable): 照样签成装好, 不去重启" "$rc $(sans)$(pair) $(calls '^systemctl restart pdg-lan')" "0 a.lan.test b.lan.test 配对 0"
+fresh; panels a b; touch "$W/state/off"; run
+is "面板停用着: 证书装好, 不把反代拉起来" "$rc $(pair) $(calls '^systemctl restart pdg-lan')" "0 配对 0"
+fresh; panels a b; touch "$W/state/restart-fails"; run
+is "启用着而重启失败: rc 1" "$rc" 1
 fresh; panels a; touch "$W/state/ca-down"; before="$(inst)"; run
 is "签不成: rc 1, 不装、装着的不动" "$rc $(calls --install-cert) $([[ "$(inst)" == "$before" ]] && echo 没动)" "1 0 没动"
 

@@ -54,8 +54,8 @@ rc="$(grep -n -- '--reloadcmd' "$F" || true)"
 if [[ -z "$rc" ]]; then
   bad "找不到 --reloadcmd —— 判据失效"
 else
-  if grep -q -- '--reloadcmd "systemctl restart pdg-lan"' "$F"; then
-    ok "acme reloadcmd 是 restart 且没有额外修饰"
+  if grep -qF -- '--reloadcmd "! systemctl is-enabled --quiet pdg-lan 2>/dev/null || systemctl restart pdg-lan"' "$F"; then
+    ok "acme reloadcmd 是 restart, 只在反代启用着时做"
   else
     bad "acme reloadcmd 形态不对:"; printf '%s\n' "$rc" | sed 's/^/    /'
   fi

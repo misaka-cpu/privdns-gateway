@@ -113,8 +113,8 @@ run(){ local f="$WORK/last.out" rc
 calls(){ grep -cE -- "$1" "$FX_CALLS" 2>/dev/null; true; }
 ver(){ "$LAN_CADDY_BIN" version 2>/dev/null | cut -d' ' -f1; }
 served(){ timeout 5 openssl s_client -connect "127.0.0.1:$PORT" -servername a.lan.test < /dev/null 2>/dev/null | grep -c 'BEGIN CERTIFICATE'; }
-wait_up(){ local n; for n in $(seq 50); do [[ "$(served)" != 0 ]] && return 0; command sleep 0.1; done; return 1; }
-left(){ (cd "$W/usr/local/bin" && ls | grep -v '^caddy$' | tr '\n' ' '); }
+wait_up(){ for _ in $(seq 50); do [[ "$(served)" != 0 ]] && return 0; command sleep 0.1; done; return 1; }
+left(){ local f; for f in "$W/usr/local/bin/"*; do [[ ! -e "$f" || "${f##*/}" == caddy ]] || printf '%s ' "${f##*/}"; done; }
 data_sum(){ (cd "$ACME_HOME/data" && find . -type f -print0 | sort -z | xargs -0 sha256sum; stat -c '%a %n' ca/account.key); }
 reset_case(){   # 每一格从同一个前像开始: 旧 Caddy 在跑、旧 acme.sh、库里有账户与证书
   systemctl stop pdg-lan; rm -f "$W/state/"* "$W/notify.log" "$W/event.log" "$LAN_ETC/follow-note" "$W/usr/local/bin/"*
