@@ -70,7 +70,8 @@ t("一行特别长(48 KB, journald 单行上限)也很快", time.monotonic() - t
 TMP = tmpguard.mkdtemp()
 report.os = types.SimpleNamespace(
     open=lambda p, *a, **k: os.open(os.path.join(TMP, os.path.basename(p)), *a, **k),
-    fdopen=os.fdopen, O_WRONLY=os.O_WRONLY, O_CREAT=os.O_CREAT, O_TRUNC=os.O_TRUNC)
+    fdopen=os.fdopen, O_WRONLY=os.O_WRONLY, O_CREAT=os.O_CREAT, O_TRUNC=os.O_TRUNC,
+    path=os.path, listdir=lambda p: [])      # 只留最近几份另有 tests/test-report-backend.py, 这里让它没有旧的可清
 DOCTOR = json.dumps([
     {"level": "warn", "check": "分流优先级", "detail": "2 条域名规则未生效，已被其他自定义规则优先匹配: "
      "secret-site.example 应使用 hk，实际使用 DIRECT；.nas-home.example.net 应使用 hk，实际使用 DIRECT。请删除其中一条。"},

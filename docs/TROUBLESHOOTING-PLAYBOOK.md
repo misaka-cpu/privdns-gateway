@@ -69,5 +69,5 @@ iOS 靠描述文件的 OnDemand「探测 `:81` 成功才启用 DoT」。
 - `sudo pdg rollback`(默认回最近一次快照;`pdg snapshot` 可手动留底)。`pdg update` 失败会自动回滚。
 
 ## 想把现场贴给别人排障
-- `sudo pdg report` 生成一份**脱敏**诊断快照到 `/opt/pdg-bot/pdg-report-*.txt`(600)。
+- `sudo pdg report` 生成一份**脱敏**诊断快照到 `/opt/pdg-bot/pdg-report-*.txt`(600), 只留最近 5 份。
   已自动隐藏 token / 密码 / uuid / 出口链接;内容含 doctor、服务、日志、版本、端口、证书、A 记录、防火墙。贴出前再扫一眼更稳。

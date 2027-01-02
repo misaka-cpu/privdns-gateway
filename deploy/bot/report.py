@@ -142,6 +142,26 @@ def _bj_now():
     return datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=8)
 
 
+KEEP_REPORTS = 5
+
+
+def prune_reports(out):
+    """只留最近 KEEP_REPORTS 份(含刚写好的这份), 返回删了几份。
+
+    按修改时间排, 不按文件名: 早先的文件名是服务器时区, 现在是北京时间, 混着排会删错。
+    只认自己写出来的那种文件名; 删不掉就留着, 不影响这次的报告。
+    """
+    home, old, gone = os.path.dirname(out), [], 0
+    for n in os.listdir(home):
+        p = os.path.join(home, n)
+        if re.fullmatch(r"pdg-report-(full-)?\d{8}-\d{6}\.txt", n) and p != out and not os.path.islink(p):
+            old.append((os.stat(p).st_mtime, p))
+    for _t, p in sorted(old, reverse=True)[KEEP_REPORTS - 1:]:
+        os.unlink(p)
+        gone += 1
+    return gone
+
+
 def main():
     full = "--full" in sys.argv
     rip = "--redact-ip" in sys.argv
@@ -195,6 +215,12 @@ def main():
     with os.fdopen(fd, "w") as f:
         f.write(text)
     print(f"✅ 已生成诊断报告(600, {mode}): {out}")
+    try:
+        gone = prune_reports(out)
+    except OSError:          # 删不掉就留着: 报告已经写好, 不能因为清理没成说成没生成
+        gone = 0
+    if gone:
+        print(f"   仅保留最近 {KEEP_REPORTS} 份，已删除较早的 {gone} 份。")
     if full:
         print("   ⚠️ 此文件含真实 IP/域名等, 仅供本机查看, 别直接外发。")
     else:

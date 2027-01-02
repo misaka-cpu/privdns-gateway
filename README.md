@@ -145,7 +145,7 @@ sudo pdg ios        # 仅 iOS：生成/更新描述文件并在终端打出二�
 sudo pdg ios status # 仅 iOS：当前第几版 / 上次发送 / 是否需要重新安装
 sudo pdg ios diff   # 仅 iOS：当前版与上一版的字段级差异
 sudo pdg ios previous  # 仅 iOS：取回上一版并打出二维码（只是把旧文件再给你一次，当前版本不回退）
-sudo pdg report     # 脱敏诊断报告；--redact-ip 连 IP/域名一起隐藏；--full 不脱敏
+sudo pdg report     # 脱敏诊断报告；--redact-ip 连 IP/域名一起隐藏；--full 不脱敏。只留最近 5 份
 sudo pdg detect-cidr           # 重新识别内网卡来源段，与现配不符可写回并重启
 sudo pdg hijack-mode <all|gfw>          # 切换域名接管模式
 sudo pdg link status                    # 链路诊断：服务器侧准备状态（只读，不改任何配置）
