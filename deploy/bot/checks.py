@@ -2390,6 +2390,29 @@ def check_wda_dns():
             "WDA 已开启，但内核仍在使用旧配置，解锁可能未生效。请在「🌐 DNS 上游」中再次点击「🔓 解锁走 WDA」。")
 
 
+def check_list_lines():
+    """两份可以手写的名单里, 有没有被旧版改坏的行(「domain:full:…」)。
+
+    v1.15.1 之前, 在 Bot 里加减规则、升级时回填名单都会整份重写, 每条前面补上 domain:。手写的 full: /
+    keyword: / regexp: 从此匹配不上, 哪里都不报错。已经坏的不自动改回: 那会让一条失效很久的规则突然
+    生效, 该由人来定。没有这种行就不显示。只报行号, 不报域名; 只提示不报红(报红会让 pdg update 回滚)。"""
+    bad, where = 0, []
+    for name in ("custom_hijack.txt", "custom_direct.txt"):
+        try:
+            with open(MOSDNS_RULES_DIR + "/" + name, encoding="utf-8", errors="replace") as f:
+                at = [i for i, l in enumerate(f, 1) if re.match(r"\s*domain:(full|keyword|regexp):", l)]
+        except OSError:
+            continue
+        if at:
+            bad += len(at)
+            where.append("%s 第 %s 行%s" % (name, "、".join(map(str, at[:5])), "等" if len(at) > 5 else ""))
+    if not bad:
+        return None
+    return ("warn", "手写名单",
+            "%d 行写法有误，没有生效: %s。文件在 %s/，请去掉这些行开头的 domain: 再运行 sudo systemctl restart mosdns。"
+            % (bad, "；".join(where), MOSDNS_RULES_DIR))
+
+
 def check_nft_input_chains():
     """除 table inet pdg 外还有挂 hook input 的 base chain → 本项目的放行会被架空。
 
@@ -3061,7 +3084,7 @@ ALL = [check_platform, check_services, check_bot_credentials, check_health_timer
        check_tailscale_isolation, check_tailscale_residue, check_tailnet_direct_port,
        check_lan_routes, check_lan_whitelist, check_lan_proxy_routes, check_lan_cert,
        check_adblock,
-       check_mosdns_ratelimit, check_mosdns_explicit_proxy, check_ruleset_hijack,
+       check_mosdns_ratelimit, check_mosdns_explicit_proxy, check_list_lines, check_ruleset_hijack,
        check_nft_extra, check_rescue_firewall, check_geosite_db, check_mem,
        check_cert, check_cert_dir_sync, check_dns, check_core_config, check_rulesets, check_rule_precedence, check_wda_dns,
        check_transactions, check_install_manifest]

@@ -146,6 +146,22 @@ def main():
     for d in ("m.example", "n.example", "bare.example"): bot.del_rule(d)
     BOX.put(HJ, b""); BOX.put(DI, b"")
 
+    # ── 以前已经被改坏的行: 不自动改, 但自检要说出来(以前哪里都不报) ──
+    sys.path.insert(0, str(ROOT / "deploy/bot"))
+    import checks
+    checks.MOSDNS_RULES_DIR = BOX.path("/etc/mosdns/rules"); see = checks.check_list_lines
+    BOX.put(HJ, HAND.encode("utf-8")); BOX.put(DI, HAND.encode("utf-8"))
+    assert see() is None, see()
+    BOX.put(HJ, (HAND + "# domain:full:note.example\ndomain:full:secret.example\n  domain:keyword:foo\n").encode("utf-8"))
+    r = see(); assert r[:2] == ("warn", "手写名单") and "2 行写法有误" in r[2] and "custom_hijack.txt 第 10、11 行。文件在" in r[2] and "custom_direct" not in r[2], r
+    assert "example" not in r[2] and "systemctl restart mosdns" in r[2], r
+    BOX.put(DI, ("x.example\n" + "domain:regexp:^a$\n" * 7).encode("utf-8")); r = see()
+    assert "9 行写法有误" in r[2] and "custom_direct.txt 第 2、3、4、5、6 行等" in r[2], r
+    os.remove(BOX.path(HJ)); BOX.put(DI, b"\xff\xfe\n"); assert see() is None, "文件不在、内容读不成字, 都不该报"
+    assert see in checks.ALL and see not in checks.ALERT and see not in checks.DEEP
+    ok("自检: 被改坏的行报黄并给出行号(不报域名); 正常的手写行、注释、没有文件都不报")
+    BOX.put(HJ, b""); BOX.put(DI, b"")
+
     # ── mosdns 模板: hijack_set 必须包含用户劫持表 ──
     tmpl = (ROOT / "deploy/mosdns/config.yaml").read_text(encoding="utf-8")
     seg = tmpl[tmpl.index("tag: hijack_set"):tmpl.index("tag: force_hijack")]
