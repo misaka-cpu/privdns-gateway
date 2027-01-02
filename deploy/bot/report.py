@@ -137,6 +137,11 @@ def run_doctor():
 def section(title, body):
     return f"\n===== {title} =====\n{body.rstrip()}\n"
 
+def _bj_now():
+    """报告里给人看的时刻一律按北京时间(服务器多半是 UTC); 日志段用的 short-iso 每行自带时区, 不换。"""
+    return datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(hours=8)
+
+
 def main():
     full = "--full" in sys.argv
     rip = "--redact-ip" in sys.argv
@@ -146,7 +151,7 @@ def main():
     dom = checks._dot_domain() if checks else ""
     sip = checks._server_ip() if checks else ""
 
-    parts = [f"PrivDNS Gateway 诊断报告 ({mode})\n生成: {datetime.datetime.now():%Y-%m-%d %H:%M:%S}\n"
+    parts = [f"PrivDNS Gateway 诊断报告 ({mode})\n生成: 北京时间 {_bj_now():%Y-%m-%d %H:%M:%S}\n"
              f"主机: {'[REDACTED_HOST]' if rip and not full else run(['hostname'])}"]
     for title, doc in zip(("自检 doctor --json", "自检另外打出的(标准错误)"), run_doctor()):
         if doc:
@@ -184,7 +189,7 @@ def main():
         if rip:
             text = redact_ip(text)
 
-    ts = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+    ts = _bj_now().strftime("%Y%m%d-%H%M%S")
     out = f"/opt/pdg-bot/pdg-report-{'full-' if full else ''}{ts}.txt"
     fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:

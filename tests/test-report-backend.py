@@ -8,8 +8,10 @@
 """
 import importlib.util as u
 import os
+import re
 import sys
 import tempfile
+import time
 import types
 from pathlib import Path
 import tmpguard          # 一次性临时目录: 建了就登记, 退出即清
@@ -87,6 +89,17 @@ def main():
     assert not has_cmd(cmds, "sing-box", "version"); ok("旧 singbox 标记: 不去问 sing-box 版本")
     svcs = journal_svcs(cmds)
     assert "mihomo" in svcs and "sing-box" not in svcs, svcs; ok("旧 singbox 标记: journalctl 仍取 mihomo 日志")
+
+    # ── 文件名与「生成」时刻按北京时间, 与服务器时区无关 ──
+    bj = lambda t: time.strftime("%Y%m%d%H%M%S", time.gmtime(t + 8 * 3600))
+    for tz in ("UTC", "America/New_York", "Asia/Shanghai"):
+        os.environ["TZ"] = tz; time.tzset()
+        a = time.time(); text, _ = collect("mihomo"); b = time.time()
+        name = re.fullmatch(r"pdg-report-(\d{8})-(\d{6})\.txt", os.listdir(TMP)[0])
+        head = re.search(r"^生成: 北京时间 (\S+) (\S+)$", text, re.M)
+        assert name and bj(a) <= "".join(name.groups()) <= bj(b), (tz, os.listdir(TMP), bj(a))
+        assert head and bj(a) <= re.sub(r"\D", "", "".join(head.groups())) <= bj(b), (tz, text[:120])
+    ok("文件名与「生成」时刻都是北京时间, 服务器设成什么时区都一样")
 
     print(f"\n通过 {pass_n} 项断言")
 
