@@ -309,7 +309,7 @@ eq("开了 WDA: 直出要重新测, 走别的出口的不受影响", (line("Clau
 bot._wda_on = real_wda
 eq("关掉 WDA: 关着时测的结果还在", line("Claude"), "Claude: 支持 · JP(jp) 时刻")
 real_now = bot.time.strftime
-bot.time.strftime = lambda f, *a: "01-02" if f == "%m-%d" else real_now(f, *a)
+bot.time.strftime = lambda f, *a: "00-00" if f == "%m-%d" else real_now(f, *a)      # 假的「今天」要用日历上没有的日子, 写真日期那一天跑就会红
 eq("隔天再看: 写日期, 不写时刻", re.sub(r"\d\d-\d\d$", "日期", tap("ulk")[0].split("\n")[1]), "🤖 ChatGPT: 支持 · JP(us) 日期")
 bot.time.strftime = real_now
 eq("没有对应应用的服务: 不给选出口按钮", [b["callback_data"] for r in tap("ulk:prime")[1]["inline_keyboard"] for b in r], ["ulk:prime", "ulk"])
