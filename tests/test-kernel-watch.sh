@@ -37,7 +37,7 @@ cat > "$WORK/bin/gh" <<'EOF'
 # gh 替身: 记录每次调用; 按环境变量应答
 echo "gh $*" >> "$KW_LOG"
 case "$1 $2" in
-  "api repos/MetaCubeX/mihomo/releases/latest") printf '%s\n' "$KW_LATEST"; exit "${KW_API_RC:-0}" ;;
+  "api repos/${KW_UP:-MetaCubeX/mihomo}/releases/latest") printf '%s\n' "$KW_LATEST"; exit "${KW_API_RC:-0}" ;;
   "pr list")   echo "${KW_OPEN_PRS:-0}"; exit 0 ;;
   "pr create")
     # 开 PR 那一刻, 分支必须已经在远端 —— 记下来给顺序断言用
@@ -54,7 +54,8 @@ cat > "$WORK/bin/bump" <<'EOF'
 # bump-kernel 替身: 只改写沙箱里 versions.sh 的版本行(不联网); 可模拟失败或越界改动
 echo "bump $*" >> "$KW_LOG"
 [[ "${KW_BUMP:-ok}" == fail ]] && exit 1
-sed -i "s/^MIHOMO_VER=\"[^\"]*\"/MIHOMO_VER=\"$2\"/" "$PDG_WATCH_ROOT/lib/versions.sh"
+case "$1" in mihomo) k=MIHOMO_VER;; caddy) k=CADDY_VER;; acme.sh) k=ACME_SH_VER;; *) exit 9;; esac
+sed -i "s/^$k=\"[^\"]*\"/$k=\"$2\"/" "$PDG_WATCH_ROOT/lib/versions.sh"
 [[ "${KW_BUMP:-ok}" == extra ]] && echo extra >> "$PDG_WATCH_ROOT/README-extra"
 exit 0
 EOF
@@ -80,7 +81,7 @@ run(){
   local latest="$1"; shift
   out=$(env PATH="$WORK/bin:$PATH" GITHUB_ACTIONS=true GITHUB_REPOSITORY=owner/pdg GITHUB_REF=refs/heads/main \
             PDG_WATCH_ROOT="$B/repo" PDG_WATCH_BUMP="$WORK/bin/bump" KW_LOG="$B/log" KW_ORIGIN="$B/origin.git" \
-            KW_LATEST="$latest" "$@" bash "$TOOL" 2>&1); rc=$?
+            KW_LATEST="$latest" "$@" bash "$TOOL" ${PART:+"$PART"} 2>&1); rc=$?
 }
 remote_has(){ git --git-dir="$B/origin.git" rev-parse -q --verify "refs/heads/$1" >/dev/null; }
 lines(){ grep -c -- "$1" "$B/log" || true; }
@@ -147,6 +148,25 @@ box prfail; run "$(printf '%s\tfalse\tfalse' "$NEW")" KW_PR_RC=1
 { [[ "$rc" != 0 ]] && [[ "$(lines 'workflow run')" == 0 ]]; } && ok "开 PR 失败 → 非零, 不派发 CI" || bad "开 PR 失败时 rc=$rc: $out"
 
 echo
+echo "══ 4b. 内网面板用的 caddy 与 acme.sh 也跟 ══"
+# 组件 | 上游 | 版本常量 | 新版本号 | 形态不对的版本号(acme.sh 不带 v, 另外两个带)
+for row in "caddy|caddyserver/caddy|CADDY_VER|v99.0.0|99.0.0" "acme.sh|acmesh-official/acme.sh|ACME_SH_VER|99.0.0|v99.0.0"; do
+  IFS='|' read -r PART up key new odd <<<"$row"; cur="$(sed -n "s/^$key=\"\([^\"]*\)\".*/\1/p" "$ROOT/lib/versions.sh")"; pbr="kernel/$PART-$new"
+  box "$PART-same"; run "$(printf '%s\tfalse\tfalse' "$cur")" KW_UP="$up"
+  { [[ "$rc" == 0 && -n "$cur" ]] && grep -q "已是最新: 钉的是 $cur" <<<"$out" && [[ "$(lines 'bump ')" == 0 ]]; } && ok "$PART: 上游 = 钉的版本 → 不动" || bad "$PART 相同时 rc=$rc: $out"
+  box "$PART-new"; run "$(printf '%s\tfalse\tfalse' "$new")" KW_UP="$up"
+  got="$(git --git-dir="$B/origin.git" diff main "refs/heads/$pbr" 2>/dev/null | grep -E '^\+[A-Z]' | tr '\n' ' ')"
+  { [[ "$rc" == 0 ]] && [[ "$got" == "+$key=\"$new\" " ]] && grep -q -- "--base main --head $pbr" "$B/log" && grep -q "gh workflow run ci.yml --repo owner/pdg --ref $pbr" "$B/log"; } \
+    && ok "$PART: 有新版 → 分支上只换了它自己的版本, 开 PR, 派发 CI" || bad "$PART 有新版时 rc=$rc, 改动 [$got]: $out"
+  box "$PART-odd"; run "$(printf '%s\tfalse\tfalse' "$odd")" KW_UP="$up"
+  { [[ "$rc" != 0 ]] && [[ "$(lines 'bump ')" == 0 ]]; } && ok "$PART: 版本号形态不对($odd) → 拒绝" || bad "$PART 形态不对时 rc=$rc: $out"
+done
+PART=nosuch; box nosuch; run "$(printf 'v99.0.0\tfalse\tfalse')"; { [[ "$rc" == 2 ]] && [[ ! -s "$B/log" ]]; } && ok "不认识的组件 → 拒绝, 一个调用都没发" || bad "不认识的组件 rc=$rc: $out"
+PART=""
+body(){ sed -n "/^  case \"\$COMP\" in\$/,/^  esac/p" "$TOOL" | sed -n "/^    $1)/,/;;\$/p"; }
+grep -q 'CI 不会真的签发证书' <<<"$(body acme.sh)" && grep -q 'compare/' <<<"$(body acme.sh)" && ok "acme.sh 的 PR 正文写明 CI 测不到签发, 附改动链接" || bad "acme.sh 的 PR 正文没说清: $(body acme.sh)"
+
+echo
 echo "══ 5. 只在 Actions 里、只在默认分支上跑 ══"
 box local
 out=$(env -u GITHUB_ACTIONS -u PDG_WATCH_ALLOW_LOCAL PATH="$WORK/bin:$PATH" GITHUB_REPOSITORY=owner/pdg PDG_WATCH_ROOT="$B/repo" \
@@ -167,7 +187,9 @@ perm="$(sed -n '/^permissions:/,/^[a-z]/p' "$WF" | grep -oE '^[[:space:]]+[a-z-]
 uses="$(grep -oE 'uses: [^ ]+' "$WF" | sort -u | tr '\n' ' ')"
 [[ "$uses" == "uses: actions/checkout@v5 " ]] && ok "只用 actions/checkout@v5(没有第三方 action)" || bad "用到的 action: '$uses'"
 grep -q 'GH_TOKEN: ${{ github.token }}' "$WF" && ok "gh 用工作流自带的 token" || bad "没给 gh 设 GH_TOKEN"
-grep -q 'run: bash tools/kernel-watch.sh' "$WF" && ok "调用 tools/kernel-watch.sh" || bad "没有调用 tools/kernel-watch.sh"
+grep -qxF '        run: bash tools/kernel-watch.sh ${{ matrix.part }}' "$WF" && grep -qxF '        part: [mihomo, caddy, acme.sh]' "$WF" \
+  && ok "三个组件各跑一次 tools/kernel-watch.sh" || bad "没有按三个组件调用 tools/kernel-watch.sh"
+grep -qxF '      fail-fast: false' "$WF" && ok "一个出错不影响另外两个" || bad "matrix 没关 fail-fast: 一个出错会取消另外两个"
 grep -q 'kernel-watch' "$ROOT/.github/workflows/ci.yml" && ok "本测试已登记进 ci.yml" || bad "ci.yml 里没有登记本测试"
 
 echo "────────────────────────────────────────"

@@ -296,6 +296,47 @@ done
 [[ "$n_extra" == 0 ]] && ok "注释里的关键词不会被算成代码(去注释判据有效)" \
   || bad "注释被当成代码了 —— 会造出 $n_extra 条假失败"
 
+echo
+echo "══ 17. caddy: 只钉归档, 资产名里的版本号不带 v ══"
+atom; PRE="$(grep -vE '^CADDY_VER=|^  \[caddy-' "$WORK/atom/lib/versions.sh" | sha256sum)"
+out=$( cd "$WORK" && PDG_BUMP_ROOT="$WORK/atom" PDG_BUMP_FETCHER="$WORK/fake-fetch.sh" \
+       PDG_BUMP_SKIP_VERIFY=1 bash "$TOOL" caddy v9.9.9 2>&1 ); rc=$?
+val(){ ( . "$WORK/atom/lib/versions.sh"; printf '%s %s %s' "$CADDY_VER" "${PDG_SHA256[caddy-amd64]}" "${PDG_SHA256[caddy-arm64]}" ); }
+want="v9.9.9 $(printf 'archive-caddy-v9.9.9-amd64' | sha256sum | cut -d' ' -f1) $(printf 'archive-caddy-v9.9.9-arm64' | sha256sum | cut -d' ' -f1)"
+{ [[ "$rc" == 0 ]] && [[ "$(val)" == "$want" ]]; } && ok "caddy 版本与两个架构的钉值都改对" || bad "caddy 改写不对 rc=$rc: $(val); $(tail -2 <<<"$out")"
+[[ "$(grep -vE '^CADDY_VER=|^  \[caddy-' "$WORK/atom/lib/versions.sh" | sha256sum)" == "$PRE" ]] && ok "别的行一个字节没动" || bad "换 caddy 动到了别的行"
+name="$(bash -c "$(grep '^_asset_name()' "$TOOL"); _asset_name caddy v2.11.9 arm64")"
+[[ "$name" == caddy_2.11.9_linux_arm64.tar.gz ]] && ok "caddy 资产名与官方一致" || bad "caddy 资产名不对: $name"
+
+echo
+echo "══ 18. acme.sh: 钉 commit; 换之前真跑一次新的那份 ══"
+# 上游是本地一个真 git 仓库(insteadOf 接过去), 里面的 acme.sh 只会两件事: 自报版本、按密钥类型建钥匙。
+UP="$WORK/acme-up"; git init -q -b master "$UP" >/dev/null 2>&1; mkdir -p "$UP/dnsapi"
+printf '[url "file://%s"]\n\tinsteadOf = https://github.com/acmesh-official/acme.sh\n' "$UP" > "$WORK/gitconfig"
+# 上游 <tag> <自报版本> <接受的密钥类型> <dns_cf 里的主机名>
+upstream(){
+  printf '#!/usr/bin/env sh\nVER=%s\ncase "$*" in *"--create-domain-key"*"--keylength %s") exit 0;; esac\necho "key length refused"; exit 1\n' "$2" "$3" > "$UP/acme.sh"
+  python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import adblock
+for p, h in adblock.PROVIDER_API_HOSTS.items(): open("%s/dnsapi/%s.sh" % (sys.argv[2], p), "w").write("API=https://%s\n" % (sys.argv[3] if p == "dns_cf" else h[0]))' "$ROOT/deploy/bot" "$UP" "$4"
+  e2e_git "$UP" add -A >/dev/null 2>&1
+  e2e_git "$UP" -c user.name=t -c user.email=t@t -c commit.gpgsign=false commit -qm "$1" >/dev/null 2>&1
+  e2e_git "$UP" -c user.name=t -c user.email=t@t -c tag.gpgsign=false tag -a "$1" -m "$1" >/dev/null 2>&1; }
+KL="$(grep -v '^ *#' "$ROOT/lib/pdg/lan.sh" | grep -oE -- '--keylength [a-z0-9-]+' | sort -u | cut -d' ' -f2)"
+upstream 9.1.0 9.1.0 "$KL" api.cloudflare.com; upstream 9.2.0 9.2.0 rsa-only api.cloudflare.com
+upstream 9.3.0 9.9.9 "$KL" api.cloudflare.com; upstream 9.4.0 9.4.0 "$KL" api.moved.invalid
+aroot(){ atom; mkdir -p "$WORK/atom/lib/pdg" "$WORK/atom/deploy"; cp "$ROOT/lib/pdg/lan.sh" "$WORK/atom/lib/pdg/"; ln -s "$ROOT/deploy/bot" "$WORK/atom/deploy/bot"; AB="$(sha256sum < "$WORK/atom/lib/versions.sh")"; }
+abump(){ out=$( cd "$WORK" && GIT_CONFIG_GLOBAL="$WORK/gitconfig" GIT_CONFIG_NOSYSTEM=1 PDG_BUMP_ROOT="$WORK/atom" bash "$TOOL" acme.sh "$1" 2>&1 ); rc=$?; }
+kept(){ [[ "$rc" != 0 && "$(sha256sum < "$WORK/atom/lib/versions.sh")" == "$AB" ]] && ! compgen -G "$WORK/atom/lib/versions.sh.pdg-bump.*" >/dev/null; }
+aroot; abump 9.1.0; c1="$(git -C "$UP" rev-parse '9.1.0^{commit}')"
+{ [[ "$rc" == 0 ]] && [[ "$(. "$WORK/atom/lib/versions.sh"; echo "$ACME_SH_VER $ACME_SH_COMMIT")" == "9.1.0 $c1" ]]; } \
+  && ok "版本与 commit 都改对(带注释的 tag 取的是它指向的 commit)" || bad "acme.sh 改写不对 rc=$rc: $out"
+[[ "$(diff "$ROOT/lib/versions.sh" "$WORK/atom/lib/versions.sh" | grep -c '^>')" == 2 ]] && ok "只改了两行" || bad "改的不是恰好两行"
+aroot; abump 9.2.0; { kept && grep -q "不接受签发用的密钥类型 $KL" <<<"$out"; } && ok "新版不接受我们签发用的密钥类型 → 停, 不改文件" || bad "密钥类型被拒时 rc=$rc: $out"
+aroot; abump 9.3.0; { kept && grep -q "自报版本是 '9.9.9'" <<<"$out"; } && ok "自报版本不符 → 停, 不改文件" || bad "自报版本不符时 rc=$rc: $out"
+aroot; abump 9.4.0; { kept && grep -q 'PROVIDER_API_HOSTS' <<<"$out"; } && ok "DNS 服务商的接口域名变了 → 停, 不改文件" || bad "接口域名变了时 rc=$rc: $out"
+aroot; abump 9.8.7; kept && ok "没有这个 tag → 停, 不改文件" || bad "没有 tag 时 rc=$rc: $out"
+for v in v9.1.0 9.1 '9.1.0; id'; do aroot; abump "$v"; kept && ok "版本号形态非法被拒: $(printf %q "$v")" || bad "接受了非法版本号: $v"; done
+
 echo "────────────────────────────────────────"
 echo "test-bump-kernel-tool.sh: 通过 $pass, 失败 $nfail"
 [[ "$nfail" == 0 ]]

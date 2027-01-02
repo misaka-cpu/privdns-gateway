@@ -2,7 +2,8 @@
 # ─────────────────────────────────────────────────────────────────────────────
 # 把内核换版里唯一容易出错的那一步做掉: 取件 + 算钉值 + 改写 lib/versions.sh。
 #
-#   tools/bump-kernel.sh <mihomo|mosdns> <版本>      例: tools/bump-kernel.sh mihomo v1.19.30
+#   tools/bump-kernel.sh <mihomo|mosdns|caddy|acme.sh> <版本>      例: tools/bump-kernel.sh mihomo v1.19.30
+# acme.sh 钉的是 commit、没有二进制, 取件与核对另在 tools/bump-acme.sh。
 #
 # 为什么要它: 换版本身只是改三行, 但其中两行是 **64 位十六进制**, 两个架构各一份(mosdns
 # 还多一份解压后二进制)。手工粘错一位的后果不是"少了点什么", 而是装机直接 die 在 SHA
@@ -36,10 +37,12 @@ say(){ echo "$*" >&2; }
 
 usage(){
   cat >&2 <<'U'
-用法: tools/bump-kernel.sh <mihomo|mosdns> <版本>
+用法: tools/bump-kernel.sh <mihomo|mosdns|caddy|acme.sh> <版本>
 
   例: tools/bump-kernel.sh mihomo v1.19.30
       tools/bump-kernel.sh mosdns v5.4.0
+      tools/bump-kernel.sh caddy v2.11.9
+      tools/bump-kernel.sh acme.sh 3.1.8
 
 只改写 lib/versions.sh 的版本常量与对应 SHA256 钉值, 然后打印 diff。
 不提交、不推送、不发版 —— 改完请照常走: 全量测试 → E2E → PR → CI → 合并 → tag/Release。
@@ -50,11 +53,12 @@ U
 COMP="$1"; VER="$2"
 
 case "$COMP" in
-  mihomo|mosdns) ;;
-  *) usage; die "不认识的组件 '$COMP' —— 目前只支持 mihomo 与 mosdns";;
+  mihomo|mosdns|caddy) ;;
+  acme.sh) ;;
+  *) usage; die "不认识的组件 '$COMP' —— 目前只支持 mihomo、mosdns、caddy、acme.sh";;
 esac
 # 版本号形态必须严格: 它会被拼进 URL 与文件名, 松一点就等于把命令行交给参数
-[[ "$VER" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+[[ "$COMP" == acme.sh || "$VER" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
   || die "版本号形态不对: '$VER'(要 vX.Y.Z, 例 v1.19.30)"
 
 [[ -f "$VERSIONS" ]] || die "找不到 $VERSIONS"
@@ -72,6 +76,8 @@ if _top="$(git -C "$ROOT" rev-parse --show-toplevel 2>/dev/null)" \
     die "lib/versions.sh 已有未提交改动 —— 先处理干净再来, 免得混成一笔"
   fi
 fi
+
+[[ "$COMP" != acme.sh ]] || exec bash "$HERE/bump-acme.sh" "$VER"
 
 VER_KEY="$(printf '%s' "$COMP" | tr '[:lower:]' '[:upper:]')_VER"
 CUR="$(sed -n "s/^${VER_KEY}=\"\\([^\"]*\\)\".*/\\1/p" "$VERSIONS" | head -1)"
@@ -95,6 +101,7 @@ _fetch(){                       # $1=组件 $2=版本 $3=架构 $4=输出目录
   case "$comp" in
     mihomo) url="https://github.com/MetaCubeX/mihomo/releases/download/${ver}/mihomo-linux-${arch}-${ver}.gz";;
     mosdns) url="https://github.com/IrineSistiana/mosdns/releases/download/${ver}/mosdns-linux-${arch}.zip";;
+    caddy)  url="https://github.com/caddyserver/caddy/releases/download/${ver}/$(_asset_name caddy "$ver" "$arch")";;
   esac
   say "  下载 $url"
   # -f: HTTP 错误不当成成功(404 会写出一个"成功下载的错误页", 那正是要防的)
@@ -102,6 +109,7 @@ _fetch(){                       # $1=组件 $2=版本 $3=架构 $4=输出目录
   case "$comp" in
     mihomo) gunzip -c "$out/archive" > "$out/binary" || return 1;;
     mosdns) ( cd "$out" && unzip -qo archive mosdns && mv mosdns binary ) || return 1;;
+    caddy)  tar -xzf "$out/archive" -C "$out" caddy && mv "$out/caddy" "$out/binary" || return 1;;
   esac
   chmod 755 "$out/binary" 2>/dev/null || true
 }
@@ -141,10 +149,10 @@ _elf_header_ok(){
 # 按**精确资产名**取。这一步不能用通配: mihomo 同一个 tag 下 amd64 家族就有 20+ 个相似名
 # (-compatible- / -v1- / -v2- / -v3- / -go120- / -go123-, 外加 .deb/.rpm/.pkg.tar.zst),
 # 通配一下就会抓到另一个文件, 而它同样"下载成功、哈希算得出来"。
-_asset_name(){ case "$1" in mihomo) echo "mihomo-linux-$3-$2.gz";; mosdns) echo "mosdns-linux-$3.zip";; esac; }
+_asset_name(){ case "$1" in mihomo) echo "mihomo-linux-$3-$2.gz";; mosdns) echo "mosdns-linux-$3.zip";; caddy) echo "caddy_${2#v}_linux_$3.tar.gz";; esac; }
 _official_digest(){             # $1=组件 $2=版本 $3=架构 → stdout: sha256 十六进制(取不到则空)
   local comp="$1" ver="$2" arch="$3" repo name out
-  case "$comp" in mihomo) repo=MetaCubeX/mihomo;; mosdns) repo=IrineSistiana/mosdns;; *) return 0;; esac
+  case "$comp" in mihomo) repo=MetaCubeX/mihomo;; mosdns) repo=IrineSistiana/mosdns;; caddy) repo=caddyserver/caddy;; *) return 0;; esac
   name="$(_asset_name "$comp" "$ver" "$arch")"
   command -v gh >/dev/null 2>&1 || return 0
   # 精确匹配 tag 与资产名; 命中数必须恰好 1
@@ -234,8 +242,8 @@ _verline="$(K="$VER_KEY" V="$VER" awk '
 _sub "${VER_KEY}=" "$_verline"
 for arch in amd64 arm64; do
   _sub "  [${COMP}-${arch}]=" "  [${COMP}-${arch}]=\"${ARCHIVE_SHA[$arch]}\""
-  # mihomo 与 mosdns 现在都钉解压后二进制(mihomo 的那两条是本轮补的)
-  _sub "  [${COMP}-bin-${arch}]=" "  [${COMP}-bin-${arch}]=\"${BIN_SHA[$arch]}\""
+  # mihomo 与 mosdns 现在都钉解压后二进制(mihomo 的那两条是本轮补的); caddy 只钉归档
+  [[ "$COMP" == caddy ]] || _sub "  [${COMP}-bin-${arch}]=" "  [${COMP}-bin-${arch}]=\"${BIN_SHA[$arch]}\""
 done
 
 # ── 全部验完, 才谈替换正式文件 ──────────────────────────────────────────────
@@ -247,6 +255,7 @@ for arch in amd64 arm64; do
   _rb="$(_readback "${COMP}-${arch}")"
   [[ "$_rb" == "${ARCHIVE_SHA[$arch]}" ]] \
     || die "回读 [${COMP}-${arch}] = '${_rb:-<空>}', 期望 '${ARCHIVE_SHA[$arch]}' —— 正式文件未动"
+  [[ "$COMP" != caddy ]] || continue
   _rb="$(_readback "${COMP}-bin-${arch}")"
   [[ "$_rb" == "${BIN_SHA[$arch]}" ]] \
     || die "回读 [${COMP}-bin-${arch}] = '${_rb:-<空>}', 期望 '${BIN_SHA[$arch]}' —— 正式文件未动"

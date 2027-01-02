@@ -16,12 +16,12 @@ MIHOMO_VER="v1.19.36"         # 流量内核: mihomo/clash.meta, sniffer.overrid
 # Caddy 用**官方原版**(不带任何 DNS 插件)。带插件要用 xcaddy 按服务商各构建一个 46MB
 # 二进制, 等于只支持一家 DNS 服务商; 签发交给 acme.sh(覆盖 150+ 家), 证书落盘后 Caddy
 # 用 `tls <cert> <key>` 读 —— 于是换服务商不用换二进制。
-CADDY_VER="v2.11.4"
+CADDY_VER="v2.11.9"
 # acme.sh 按**commit sha** 钉, 不按 tarball 哈希。它是个 git 仓库而不是发布二进制,
 # tag 可以被移动, 而 commit sha 是内容寻址的 —— clone 之后逐字核对这个 sha, 对不上就拒装。
 # 自己算一份 tarball 哈希再钉上去只是 TOFU: 第一次下载就被换掉的话, 钉的正是被换过的那份。
-ACME_SH_VER="3.1.4"
-ACME_SH_COMMIT="3661fd86b6304115e42f43910e6dd452ab9866d6"
+ACME_SH_VER="3.1.8"
+ACME_SH_COMMIT="b97f768379c96213161ff2f8d2ae8a67dbf0411b"
 
 # key = <name>-<arch>(arch: amd64 / arm64)
 declare -A PDG_SHA256=(
@@ -71,8 +71,8 @@ declare -A PDG_SHA256=(
   # 上游发布的校验和文件里是 **SHA-512**, 本项目统一用 SHA-256, 所以这两个值是
   # "先用上游的 SHA-512 校验下载物、确认无误之后再算出来的" —— 不是直接对一个来路
   # 不明的文件算哈希盖章。换版本时按同一顺序重做: 先验 SHA-512, 再取 SHA-256。
-  [caddy-amd64]="527fbf917c39189a1e3b31d34fa955601680b2d5c8055d2a87b8b9588dec7bb9"
-  [caddy-arm64]="52d42ae12b3462097e9868da6dfed3c9648ae12edd3b3638102312af84cb6904"
+  [caddy-amd64]="5b8cb7faf8726a2028ad96a66e54e6e81e8f361bc6175e5d22bbd997cc5177fb"
+  [caddy-arm64]="5e377cff994fc9362a6fcf695c53f226cfca3a3ef85bd3a3687cf252d6310165"
 )
 
 # ── 内核版本判定: 必须精确匹配, 不能用子串 ──────────────────────────────────

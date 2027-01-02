@@ -207,6 +207,7 @@ LAN_DNS_ENV="$LAN_ETC/dns.env"
 LAN_UNIT="/etc/systemd/system/pdg-lan.service"
 LAN_STATE_DIR="/var/lib/pdg-lan"
 ACME_HOME="/opt/pdg-acme"
+LAN_CADDY_BIN="/usr/local/bin/caddy"
 # 面板证书续期的定时器(生成函数在 lib/units.sh, 为什么要有它也写在那里)。
 LAN_CERT_SVC="/etc/systemd/system/pdg-lan-cert.service"
 LAN_CERT_TIMER="/etc/systemd/system/pdg-lan-cert.timer"
@@ -216,14 +217,20 @@ LAN_LISTEN="127.0.0.1:443"
 
 _lan_arch(){ case "$(dpkg --print-architecture 2>/dev/null)" in amd64) echo amd64;; arm64) echo arm64;; *) return 1;; esac; }
 
-# Caddy: 官方原版静态二进制, 钉版本 + 钉 SHA256。已经是钉死版就不重下。
+# Caddy: 官方原版静态二进制, 钉版本 + 钉 SHA256。已经是指定版本就不动。
+#
+# 换版时正在用的那份到最后一步才动: 取件核对 → 用**新版**校验现有反代配置(不认就不换)→ 同目录改名
+# 换上。反代在跑就重启, 并且要握手拿得到证书才算数; 起不来就换回旧的再启动。
+_lan_caddy_ver(){ "$1" version 2>/dev/null | awk 'NR==1{print $1}'; }
+
 _lan_install_caddy(){
-  local arch t want
+  local arch t want cur new="$LAN_CADDY_BIN.new" old="$LAN_CADDY_BIN.old"
   arch="$(_lan_arch)" || { c_y "❌ 不支持的架构: $(dpkg --print-architecture 2>/dev/null)"; return 1; }
   # shellcheck source=lib/versions.sh
   source "$REPO_DIR/lib/versions.sh" 2>/dev/null || { c_y "❌ 读不到 lib/versions.sh"; return 1; }
-  if [[ -x /usr/local/bin/caddy ]] && /usr/local/bin/caddy version 2>/dev/null | grep -qF "${CADDY_VER}"; then
-    echo "  Caddy 已是钉死版 $CADDY_VER"; return 0
+  cur=""; [[ -x "$LAN_CADDY_BIN" ]] && cur="$(_lan_caddy_ver "$LAN_CADDY_BIN")"
+  if [[ "$cur" == "$CADDY_VER" ]]; then
+    echo "  Caddy 已是指定版本 $CADDY_VER"; return 0
   fi
   want="${PDG_SHA256[caddy-$arch]:-}"
   [[ -n "$want" ]] || { c_y "❌ lib/versions.sh 里没有 caddy-$arch 的钉死 SHA256, 拒绝安装。"; return 1; }
@@ -236,12 +243,46 @@ _lan_install_caddy(){
   fi
   pdg_verify_sha256 "$t/caddy.tgz" "$want" "caddy $CADDY_VER ($arch)" || { rm -rf "$t"; return 1; }
   tar -xzf "$t/caddy.tgz" -C "$t" caddy 2>/dev/null || { c_y "❌ 解包失败"; rm -rf "$t"; return 1; }
-  install -m755 "$t/caddy" /usr/local/bin/caddy || { rm -rf "$t"; return 1; }
+  install -m755 "$t/caddy" "$new" || { c_y "❌ 写不进 $(dirname "$LAN_CADDY_BIN")"; rm -rf "$t" "$new"; return 1; }
   rm -rf "$t"
+  [[ "$(_lan_caddy_ver "$new")" == "$CADDY_VER" ]] \
+    || { c_y "❌ 新的 Caddy 无法运行, 或版本不是 $CADDY_VER"; rm -f "$new"; return 1; }
+  if [[ -s "$LAN_CADDYFILE" ]] && ! "$new" validate --config "$LAN_CADDYFILE" --adapter caddyfile >/dev/null 2>&1; then
+    c_y "❌ 新的 Caddy 不接受现有的反代配置, 没有更换"; rm -f "$new"; return 1
+  fi
+  if [[ -n "$cur" ]] && ! cp -a "$LAN_CADDY_BIN" "$old"; then
+    c_y "❌ 备份旧的 Caddy 失败, 没有更换"; rm -f "$new" "$old"; return 1
+  fi
+  mv -f "$new" "$LAN_CADDY_BIN" || { c_y "❌ 换不上新的 Caddy"; rm -f "$new" "$old"; return 1; }
+  if systemctl is-active --quiet pdg-lan 2>/dev/null && ! { _lan_apply_proxy && _lan_proxy_up; }; then
+    [[ -e "$old" ]] || { c_y "❌ 反代换上 $CADDY_VER 后无法启动"; return 1; }
+    mv -f "$old" "$LAN_CADDY_BIN"
+    # 这里不走 _lan_apply_proxy: 它只管"正在运行"的反代, 而此刻多半已经停在 failed。
+    systemctl stop pdg-lan >/dev/null 2>&1; systemctl reset-failed pdg-lan >/dev/null 2>&1
+    systemctl start pdg-lan >/dev/null 2>&1
+    if _lan_proxy_up; then c_y "❌ 反代换上 $CADDY_VER 后无法启动, 已换回 $cur"
+    else c_y "❌ 反代换上 $CADDY_VER 后无法启动, 换回 $cur 也没有启动, 请查看 journalctl -u pdg-lan"; fi
+    return 1
+  fi
+  rm -f "$old"
   c_g "  Caddy $CADDY_VER 已安装"
 }
 
-# acme.sh: 按 commit sha 钉。clone 之后逐字核对 —— tag 可以被移动, commit sha 不能。
+# 反代真的在应答(握手拿得到证书), 最多等 10 秒。只看 is-active 不够: pdg-lan 是 simple 型 unit,
+# restart 一返回就算 active, 起不来的那种要过一会儿才退出。
+_lan_proxy_up(){
+  local n
+  for n in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 1
+    systemctl is-active --quiet pdg-lan 2>/dev/null && [[ -n "$(_lan_served_fp)" ]] && return 0
+  done
+  return 1
+}
+
+# acme.sh: 按 commit sha 钉, 逐字核对之后才放进工作目录 —— tag 可以被移动, commit sha 不能。
+#
+# **只换代码, 不动 data/**: 账户密钥与签过的证书都在 $ACME_HOME/data。以前换版是整个目录删掉重新
+# clone, 那样下载一失败, 证书库也没了, 之后再也续不了。现在取不到或对不上, 旧的原样留着能用。
 _lan_install_acme(){
   # shellcheck source=lib/versions.sh
   source "$REPO_DIR/lib/versions.sh" 2>/dev/null || return 1
@@ -250,21 +291,60 @@ _lan_install_acme(){
     echo "  acme.sh 已是钉死 commit"; return 0
   fi
   c_g "获取 acme.sh $ACME_SH_VER…"
-  rm -rf "$ACME_HOME"
-  git clone -q --depth 50 --branch "$ACME_SH_VER" https://github.com/acmesh-official/acme.sh "$ACME_HOME" 2>/dev/null \
-    || { c_y "❌ clone 失败"; return 1; }
-  local got; got="$(git -C "$ACME_HOME" rev-parse HEAD 2>/dev/null)"
+  [[ -d "$ACME_HOME/.git" ]] || git init -q "$ACME_HOME" 2>/dev/null || { c_y "❌ 建不出 $ACME_HOME"; return 1; }
+  git -C "$ACME_HOME" fetch -q --depth 1 https://github.com/acmesh-official/acme.sh "refs/tags/$ACME_SH_VER" 2>/dev/null \
+    || { c_y "❌ 下载 acme.sh $ACME_SH_VER 失败"; return 1; }
+  local got; got="$(git -C "$ACME_HOME" rev-parse 'FETCH_HEAD^{commit}' 2>/dev/null)"
   if [[ "$got" != "$ACME_SH_COMMIT" ]]; then
     # 不是"警告后继续": 对不上就说明拿到的不是我们审过的那份代码, 而这份代码接下来
     # 要拿着你的 DNS API token 去改真实 DNS 记录。
-    c_y "❌ acme.sh commit 对不上, 拒绝使用(已删除):"
-    c_y "   期望 $ACME_SH_COMMIT"
-    c_y "   实际 ${got:-<读不出>}"
-    rm -rf "$ACME_HOME"; return 1
+    c_y "❌ acme.sh commit 对不上, 拒绝使用: 期望 $ACME_SH_COMMIT, 实际 ${got:-<读不出>}"
+    return 1
   fi
+  git -C "$ACME_HOME" checkout -q -f --detach "$ACME_SH_COMMIT" 2>/dev/null \
+    || { c_y "❌ acme.sh $ACME_SH_VER 放不进 $ACME_HOME"; return 1; }
   chmod 755 "$ACME_HOME/acme.sh"
   c_g "  acme.sh 已就位(commit 逐字核对通过)"
 }
+
+# 让已经装着的 Caddy 与 acme.sh 跟上这一版指定的版本。每天那次证书检查先做这一步。
+#
+# 为什么不放进升级: 升级之后紧跟着 doctor 校验门, 那时重启反代可能正好被判成故障、整次回滚; 一次
+# 下载失败也不该挡住升级。放在这里, 换不成时旧的照用, 第二天再试, 续期照常进行。
+# 同一个原因只通知一次(记在 $LAN_ETC/follow-note, 换成了就删)。$1 = 1 时发通知。
+_lan_follow(){
+  local notify="$1" part bin from to out rc why msg="" bad="" note="$LAN_ETC/follow-note"
+  for part in caddy acme; do
+    if [[ "$part" == caddy ]]; then
+      [[ -x "$LAN_CADDY_BIN" ]] || continue
+      from="$(_lan_caddy_ver "$LAN_CADDY_BIN")"; rc=0; out="$(_lan_install_caddy 2>&1)" || rc=$?
+      to="$(_lan_caddy_ver "$LAN_CADDY_BIN")"
+    else
+      [[ -x "$ACME_HOME/acme.sh" ]] || continue
+      from="$(_lan_acme_ver)"; rc=0; out="$(_lan_install_acme 2>&1)" || rc=$?
+      to="$(_lan_acme_ver)"
+    fi
+    [[ "$part" == caddy ]] && bin=Caddy || bin=acme.sh
+    (( rc )) || [[ "$from" != "$to" ]] || continue
+    printf '%s\n' "$out"
+    if (( rc )); then
+      # 颜色控制符去掉, 取最后一行: 那一行就是原因
+      why="$(printf '%s\n' "$out" | sed 's/\x1b\[[0-9;]*m//g; s/^[[:space:]]*❌ *//' | awk 'NF{l=$0} END{print l}')"
+      bad+="${bad:+$'\n'}❌ 内网面板的 $bin 未能更新(仍为 ${to:-未知版本}): ${why:-原因未知}。次日自动重试。"
+      _pdg_event lan.follow part="$part" result=fail from="$from" to="$to" why="$why"
+    else
+      msg+="${msg:+$'\n'}✅ 内网面板的 $bin 已更新: ${from:-未知版本} → $to。"
+      _pdg_event lan.follow part="$part" result=ok from="$from" to="$to"
+    fi
+  done
+  if [[ -z "$bad" ]]; then rm -f "$note"
+  elif [[ "$bad" == "$(cat "$note" 2>/dev/null)" ]]; then bad=""
+  else printf '%s\n' "$bad" > "$note" 2>/dev/null; fi
+  msg+="${msg:+${bad:+$'\n'}}$bad"
+  [[ -n "$msg" ]] && (( notify )) && _kf notify "<b>$(_kernel_host)</b> $(_platform_html "$msg")" >/dev/null 2>&1
+  return 0
+}
+_lan_acme_ver(){ sed -n 's/^VER=//p' "$ACME_HOME/acme.sh" 2>/dev/null | head -1; }
 
 _lan_hosts(){
   python3 -c 'import json,sys
@@ -301,6 +381,14 @@ _lan_cert(){
   local _issue_rc=0
   install -d -m750 -o root -g "$LAN_USER" "$LAN_ETC" 2>/dev/null || install -d -m750 "$LAN_ETC"
   install -d -m750 -o root -g "$LAN_USER" "$LAN_CERT_DIR" 2>/dev/null || install -d -m750 "$LAN_CERT_DIR"
+  local primary store; primary="$(_lan_hosts | head -1)"
+  [[ -n "$primary" ]] || { c_y "❌ 取不到主域名"; return 1; }
+  # 一次 --issue 多个 -d 产出的是**一张** SAN 证书, 存在第一个域名的目录下。
+  store="$ACME_HOME/data/${primary}_ecc"
+  # 库里那张没盖住现在的面板 → 强制签。不强制有两处会卡死: ① 上次签失败过一回, acme.sh 已经记下新的域名
+  # 列表, 之后每次都当成"域名没变"跳过; ② 旧密钥是 ec-256 时它不肯自己换掉, 报"密钥已存在"就停。
+  local -a force=()
+  [[ -s "$store/fullchain.cer" && -n "$(_lan_cert_missing "$store/fullchain.cer")" ]] && force=(--force)
   c_g "签发证书(DNS-01, 插件 $dnsapi)…"
   # set -a 让 EnvironmentFile 里的键成为环境变量; 用子 shell 圈住, 不污染当前进程。
   (
@@ -310,32 +398,23 @@ _lan_cert(){
     # 没有它, token 必须能改主域, 而主域里通常还有本项目自己的 DoT 域名(见 lanpanel.zone_risk)。
     local -a alias_arg=()
     [[ -n "$alias_zone" ]] && alias_arg=(--challenge-alias "$alias_zone")
+    # ec-384: acme.sh 3.1.8 起不再接受新签 ec-256(Let's Encrypt 的建议), 旧证书续期时它自己换成 ec-384。
     "$ACME_HOME/acme.sh" --home "$ACME_HOME/data" --issue --dns "$dnsapi" \
-      "${doms[@]}" "${alias_arg[@]+"${alias_arg[@]}"}" --server letsencrypt --keylength ec-256
+      "${doms[@]}" "${alias_arg[@]+"${alias_arg[@]}"}" --server letsencrypt --keylength ec-384 \
+      "${force[@]+"${force[@]}"}"
   ) || _issue_rc=$?
-  # 装**一次**: acme.sh 一次 --issue 多个 -d 产出的是**一张** SAN 证书, 存在第一个域名
-  # 的目录下。按域名逐个 --install-cert 会对除第一个之外的全部失败(它们没有各自的证书
-  # 目录) —— 真机上踩过, 7 个面板只装上 1 个, 而命令还报"证书已就位"。
-  local primary; primary="$(_lan_hosts | head -1)"
-  [[ -n "$primary" ]] || { c_y "❌ 取不到主域名"; return 1; }
-
-  # **非 0 不等于失败。**acme.sh 在"证书还有效、这次不用续"时也返回非 0(实测 1), 输出是
-  # `Domains not changed. Skipping.`。把它当失败的后果: 重跑一次 `pdg lan cert` 会看到
-  # 一句假的"❌ 签发失败", 而且 --install-cert 那步被跳过 —— 证书明明在库里, 却没装到位。
-  #
-  # 判据不看退出码、也不匹配英文提示(两者都会随上游变), 而是**看库里有没有一张能用的证书**:
-  # 有就继续装, 没有才是真失败。
-  local store_crt
-  store_crt="$(find "$ACME_HOME/data" -path "*${primary}*" -name fullchain.cer -print -quit 2>/dev/null)"
-  if [[ "${_issue_rc:-0}" != 0 ]]; then
-    if [[ -s "$store_crt" ]] && openssl x509 -in "$store_crt" -checkend 0 -noout >/dev/null 2>&1; then
-      echo "  (acme.sh 说这次不用续期 —— 库里那张还有效, 继续装到位)"
-    else
-      c_y "❌ 签发失败, 且证书库里也没有可用的证书 —— 看上面 acme.sh 给的原因"
-      c_y "   (多半是凭据权限不足、域名不在该 zone, 或委派 zone 写错)。"
-      return 1
-    fi
+  # **非 0 不等于失败。**acme.sh 在"证书还有效、这次不用续"时也返回非 0(实测 1)。退出码与英文提示都会随
+  # 上游变, 所以判据是**库里有没有一张能用的证书**: 没过期、盖住了每一个面板、与库里的密钥配得上。
+  # 三条缺一不可: 只看没过期的话, 加了面板却没签成时, 会拿旧证书当成功, 新面板一直打不开;
+  # 强制签会先换密钥, 签到一半失败时库里是新密钥配旧证书, 装上去反代就起不来。
+  if ! _lan_store_ok "$store"; then
+    c_y "❌ 签发失败, 正在使用的证书没有改动 —— 看上面 acme.sh 给的原因"
+    c_y "   (多半是凭据权限不足、域名不在该 zone, 或委派 zone 写错)。修好后重跑一次即可。"
+    return 1
   fi
+  [[ "$_issue_rc" == 0 ]] || echo "  (acme.sh 说这次不用续期 —— 库里那张还有效, 继续装到位)"
+  # 装**一次**, 用主域名: 按域名逐个 --install-cert 会对除第一个之外的全部失败(它们没有各自的证书
+  # 目录) —— 真机上踩过, 7 个面板只装上 1 个, 而命令还报"证书已就位"。
   if ! "$ACME_HOME/acme.sh" --home "$ACME_HOME/data" --install-cert -d "$primary" --ecc \
         --fullchain-file "$LAN_CERT_DIR/panel.crt" --key-file "$LAN_CERT_DIR/panel.key" \
         --reloadcmd "systemctl restart pdg-lan"; then
@@ -364,6 +443,16 @@ _lan_cert(){
     c_y "⚠️ 证书装好了, 但续期定时器没装上 —— 到期前不会自动续。修好上面的原因后重跑一次 pdg lan cert。"
     return 1
   fi
+}
+
+# 证书库里这一份($1 = acme.sh 的证书目录)能不能装: 没过期、盖住每个面板、证书与密钥是一对。
+_lan_store_ok(){
+  local crt="$1/fullchain.cer" key a b
+  key="$1/$(basename "$1" _ecc).key"
+  openssl x509 -in "$crt" -checkend 0 -noout >/dev/null 2>&1 || return 1
+  [[ -z "$(_lan_cert_missing "$crt")" ]] || return 1
+  a="$(openssl x509 -in "$crt" -noout -pubkey 2>/dev/null)"; b="$(openssl pkey -in "$key" -pubout 2>/dev/null)"
+  [[ -n "$a" && "$a" == "$b" ]]
 }
 
 # 证书文件里第一张(叶子)证书的 SHA-256 指纹。读不出来打印空串。
@@ -442,6 +531,7 @@ _lan_renew(){
   need_root lan
   local crt="$LAN_CERT_DIR/panel.crt" via=cli
   (( notify )) && via=notify               # 带 --notify 的是 pdg-lan-cert.timer 那一次
+  _lan_follow "$notify"
   if [[ ! -x "$ACME_HOME/acme.sh" ]]; then
     echo "本机的面板证书不是本项目签的(没有 $ACME_HOME), 不归这里续。"
     _pdg_event lan.cert.renew result=skip via="$via" why="不是本项目签的"; return 0
@@ -692,9 +782,10 @@ _lan_restore_pre(){
 # 现有证书的 SAN 没覆盖到的面板(空 = 都覆盖了)。preflight 与 add/rm 共用这一份判据 ——
 # 两处各写一遍迟早会不一致, 而不一致的方向是"一处拦一处不拦"。
 _lan_cert_missing(){
-  [[ -s "$LAN_CERT_DIR/panel.crt" ]] || { _lan_hosts | tr '\n' ' '; return 0; }
+  local crt="${1:-$LAN_CERT_DIR/panel.crt}"       # 缺省看装着的那张; 签发时拿它看证书库里那张
+  [[ -s "$crt" ]] || { _lan_hosts | tr '\n' ' '; return 0; }
   local sans h out=""
-  sans="$(openssl x509 -in "$LAN_CERT_DIR/panel.crt" -noout -ext subjectAltName 2>/dev/null \
+  sans="$(openssl x509 -in "$crt" -noout -ext subjectAltName 2>/dev/null \
           | tr ',' '\n' | sed 's/.*DNS://;s/ //g')"
   while read -r h; do
     [[ -n "$h" ]] || continue

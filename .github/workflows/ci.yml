@@ -426,6 +426,14 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: bash tests/test-lan-cert-renew.sh
 
+      - name: "内网面板的 caddy / acme.sh 每天跟上指定版本(换不成旧的照用, 起不来换回, 不碰证书库, 只通知一次)"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: bash tests/test-lan-follow.sh
+
+      - name: "面板证书签发: 签不成要明说、不动正在用的证书, 修好重跑就能成(不把旧证书当成功)"
+        if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
+        run: bash tests/test-lan-cert-issue.sh
+
       - name: "功能测试成功路径也要打印 mihomo 日志(截断要说清楚)"
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: bash tests/test-functional-log-visibility.sh
@@ -761,9 +769,9 @@ jobs:
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: bash tests/test-bump-kernel-tool.sh
 
-      # 每周查 mihomo 上游、开升级 PR 的那个工作流(kernel-watch.yml)本身不在这里跑 ——
+      # 每周查 mihomo / caddy / acme.sh 上游、开升级 PR 的那个工作流(kernel-watch.yml)本身不在这里跑 ——
       # 它推分支、开 PR。这一支离线钉住它调用的脚本与工作流文件的契约。
-      - name: "内核上游监视 (只跟稳定版/比钉的新才动/幂等/只改 versions.sh/先推分支再开 PR 再派发 CI/只在 Actions 的 main 上跑)"
+      - name: "上游监视: mihomo / caddy / acme.sh (只跟稳定版/比钉的新才动/幂等/只改 versions.sh/先推分支再开 PR 再派发 CI/只在 Actions 的 main 上跑)"
         if: ${{ !cancelled() && steps.ready.outcome == 'success' }}
         run: bash tests/test-kernel-watch.sh
 

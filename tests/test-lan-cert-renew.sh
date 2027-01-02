@@ -53,6 +53,8 @@ lan_fx_emit "$C" _pdg_timer_next_ok _kernel_host _platform_html \
   migrate_lan_cert_timer _pdg_event || { bad "抽不出被测函数"; finish; }
 # _kf 是发 Telegram 的出口(kernelfollow.py notify): 沙箱里只记下发了什么。
 echo '_kf(){ printf "%s\n" "$*" >> "$FX_ROOT/notify.log"; }' >> "$C"
+# 每天先跟上 Caddy / acme.sh 的版本那一步另有 tests/test-lan-follow.sh, 这里不让它下载。
+echo '_lan_follow(){ :; }' >> "$C"
 # logger 是机读事件的出口(_pdg_event, docs/events.md): 沙箱里记进 event.log, 不写宿主的 journal。
 echo 'logger(){ local t=""; while [[ $# -gt 0 ]]; do case "$1" in -t) t="$2"; shift;; -p) shift;; --) shift; break;; esac; shift; done; printf "%s\n" "[$t] $*" >> "$FX_ROOT/event.log"; }' >> "$C"
 bash -n "$C" || { bad "闭包语法坏了 —— 后面所有断言都不作数"; finish; }

@@ -1,7 +1,7 @@
 name: kernel-watch
 
-# 每周查一次 mihomo 上游最新稳定版。比钉死的新, 就换钉值、推 kernel/mihomo-<版本> 分支、
-# 开 PR、派发 ci.yml。只到这一步: 合并、发版、机器升级都由人决定(见 tools/kernel-watch.sh)。
+# 每周查一次上游最新稳定版: mihomo, 以及内网面板用的 caddy 与 acme.sh。比钉死的新, 就换钉值、
+# 推 kernel/<组件>-<版本> 分支、开 PR、派发 ci.yml。三个各查各的, 一个出错不影响另外两个。只到这一步: 合并、发版、机器升级都由人决定(见 tools/kernel-watch.sh)。
 #
 # 生效前提: schedule 只在默认分支上触发, 所以这个文件到了 main 才会按周跑;
 # 仓库设置 Actions → General → Workflow permissions 里要勾上
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write        # 推 kernel/mihomo-<版本> 分支
+  contents: write        # 推 kernel/<组件>-<版本> 分支
   pull-requests: write   # 开 PR
   actions: write         # 派发 ci.yml —— GITHUB_TOKEN 推的分支、开的 PR 不会自己触发 CI
 
@@ -21,12 +21,16 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  mihomo:
+  watch:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [mihomo, caddy, acme.sh]
     steps:
       - uses: actions/checkout@v5
-      - name: "查 mihomo 上游最新稳定版; 新就换钉值、开 PR、派发 CI"
+      - name: "查 ${{ matrix.part }} 上游最新稳定版; 新就换钉值、开 PR、派发 CI"
         env:
           GH_TOKEN: ${{ github.token }}
-        run: bash tools/kernel-watch.sh
+        run: bash tools/kernel-watch.sh ${{ matrix.part }}

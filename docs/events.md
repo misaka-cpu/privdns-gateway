@@ -52,6 +52,7 @@ journalctl -t pdg-event --since '2026-11-12 00:00:00 UTC' --no-pager -o cat | gr
 | `kernel.mode` | `pdg kernel mode <pinned\|upstream>` | `ok` · `fail` | `via` `to` |
 | `kernel.auto` | `pdg kernel auto <on\|off>` | `ok` · `fail`(比如跟发布下开自动) | `via` `to` |
 | `lan.cert.renew` | `pdg lan renew` 每一个出口(`--supported` 除外) | `ok` 续上了、反代给出的就是新证书 · `converged` 没续(不到时候), 但把还拿着旧证书的反代收敛了 · `noop` 什么都不用做 · `fail` 续期失败 / 进了 14 天没续 / 反代没收敛 · `skip` 不归这里续 | `via` `renewed`(0/1) `conv`(same/inactive/restarted/stale/restartfail/unreadable) `acme_rc` `not_after`(盘上那张的到期日, UTC) `why` |
+| `lan.follow` | `pdg lan renew` 开头, 内网面板的 caddy / acme.sh 换了版本或没换成时, 每样一行; 已是指定版本不记 | `ok` 已换到这一版指定的版本 · `fail` 没换成, 旧的照用, 次日再试 | `part`(`caddy` / `acme`) `from` `to`(此刻装着的) `why` |
 | `platform.switch` | `pdg platform <ios\|android>`, 终端和 bot 两条路都记; 无参(看用法)不记 | `ok` 退出码 0 **且**切完确实是目标平台 · `fail` 其余情况(退出码 0 但平台没变也算 fail) | `via` `from` `to` `now` `rc` |
 | `bot.callback` | 放行用户点了一个按钮 | — | `action`: callback_data 第一个 `:` 之前那段; 不是小写词形就写 `other` |
 | `bot.text` | 放行用户发了一条文字 | — | `kind=command` + `name`(`/start` → `start`), 否则 `kind=input` |
